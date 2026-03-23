@@ -1,18 +1,21 @@
 ---
 services:
   backend:
+    container_name: backend-container
     build: ./server
     ports:
       - 8000:8000
     env_file:
       - ./server/.env
     depends_on:
-      - database
+      - mongodb
+      - postgres
   # frontend:
   #   build: ./client
   #   ports:
   #     - 3000:3000
-  database:
+  postgres:
+    container_name: postgre-container
     image: postgres:15
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
@@ -20,6 +23,17 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
     volumes:
       - healthverse:/var/lib/postgresql/data
+  mongodb:
+    container_name: mongodb-container
+    image: mongo:latest
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD}
+      MONGO_INITDB_DATABASE: ${MONGO_INITDB_DATABASE}
+    ports:
+      - 27017:27017
+    volumes:
+      - healthverse:/data/db
 
 volumes:
   healthverse:

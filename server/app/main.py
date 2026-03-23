@@ -4,4 +4,5 @@ app = FastAPI()
 
 @app.get("/")
 def read_root():
-    return {"Hello": "World"}
+    print("Request received")
+    return {"message": "Hello, World!"}
