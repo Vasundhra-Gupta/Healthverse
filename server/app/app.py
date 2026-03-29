@@ -1,8 +1,16 @@
 from fastapi import FastAPI
-
+from contextlib import asynccontextmanager
+from .connectDB import init_db
 from .routes.index import user_router, reports_router, appointments_router
 
-app = FastAPI()
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    client = init_db()
+    yield
+    if(client):
+        client.close()
+
+app = FastAPI(lifespan=lifespan)
 
 app.include_router(user_router, prefix="/users", tags=["users"])
 app.include_router(reports_router, prefix="/reports", tags=["reports"])

@@ -19,7 +19,8 @@ def connectToPostgreSQL():
     try:
         postgres_uri = os.getenv("POSTGRES_DB_URL")
         client = create_engine(postgres_uri)
-        print("Connected to MongoDB Succesfully.")
+        print(client.connect())
+        print("Connected to PostgreSQL Succesfully.")
         return client
 
     except Exception as e:
@@ -30,10 +31,10 @@ def init_db():
     db = os.environ.get("DB_TYPE", "mongodb")
     global client
     if(db == "mongodb"):
-        client = connectToMongoDB()
-    elif(db == "postgresql"):
-        client = connectToPostgreSQL()
+        return connectToMongoDB()
+    elif(db == "postgres"):
+        return connectToPostgreSQL()
     else:
         print("Invalid DB_TYPE specified. Please set DB_TYPE to either 'mongodb' or 'postgresql'.")
-        client = None
-    
+        return None
+
