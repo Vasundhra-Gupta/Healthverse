@@ -1,0 +1,19 @@
+from fastapi import FastAPI
+
+from .routes.index import user_router, reports_router, appointments_router
+
+app = FastAPI()
+
+app.include_router(user_router, prefix="/users", tags=["users"])
+app.include_router(reports_router, prefix="/reports", tags=["reports"])
+app.include_router(appointments_router, prefix="/appointments", tags=["appointments"])
+
+@app.get("/")
+def read_root():  
+    print("Request received")
+    return {"message": "Hello, World!"}
+
+@app.get("/age/{age}")
+def read_root(age: int):  
+    return {"message": f"Hello, World! You are {age} years old."}
+

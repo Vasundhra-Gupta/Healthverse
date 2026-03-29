@@ -1,0 +1,17 @@
+from fastapi import APIRouter
+
+from ..utils.serviceObject import getServiceObject
+
+user_router = APIRouter()
+
+userObject = getServiceObject("user")
+@user_router.post("/register")
+def register_user(user_data: dict):
+    userObject.register_user(user_data)
+    return {"message": "User registered successfully"}
+
+@user_router.post("/login")
+def login_user(credentials: dict):
+    userObject.login_user(credentials)
+    return {"message": "User logged in successfully"}
+
