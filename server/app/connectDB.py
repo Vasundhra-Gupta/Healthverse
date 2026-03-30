@@ -1,5 +1,6 @@
 from pymongo import MongoClient
 from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 from dotenv import load_dotenv
 import os
 
@@ -18,22 +19,21 @@ def connectToMongoDB():
 def connectToPostgreSQL():
     try:
         postgres_uri = os.getenv("POSTGRES_DB_URL")
-        client = create_engine(postgres_uri)
-        print(client.connect())
+        engine = create_engine(postgres_uri)
+        session = sessionmaker(autoflush=False, autocommit=False, bind=engine)
         print("Connected to PostgreSQL Succesfully.")
-        return client
+        return session
 
     except Exception as e:
         print("Error connecting to PostgreSQL:", e)
         return None
 
-def init_db():
+async def init_db():
     db = os.environ.get("DB_TYPE", "mongodb")
-    global client
     if(db == "mongodb"):
-        return connectToMongoDB()
+        return await connectToMongoDB()
     elif(db == "postgres"):
-        return connectToPostgreSQL()
+        return await connectToPostgreSQL()
     else:
         print("Invalid DB_TYPE specified. Please set DB_TYPE to either 'mongodb' or 'postgresql'.")
         return None

@@ -1,12 +1,14 @@
 from fastapi import APIRouter
 
+from ..pydantic_models.user_model import User
+
 from ..utils.serviceObject import getServiceObject
 
 user_router = APIRouter()
 
 userObject = getServiceObject("user")
 @user_router.post("/register")
-def register_user(user_data: dict):
+def register_user(user_data: User):
     userObject.register_user(user_data)
     return {"message": "User registered successfully"}
 

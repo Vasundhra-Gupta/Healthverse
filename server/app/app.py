@@ -5,10 +5,12 @@ from .routes.index import user_router, reports_router, appointments_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    client = init_db()
+    client = await init_db()
     yield
     if(client):
         client.close()
+
+# need to export client to be used in other modules
 
 app = FastAPI(lifespan=lifespan)
 
