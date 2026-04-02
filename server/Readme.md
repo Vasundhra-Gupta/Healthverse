@@ -1,7 +1,5 @@
-# 🚀 Docker Setup Guide (FastAPI + PostgreSQL / MongoDB)
-
-This guide explains how to run the application using Docker with support for both PostgreSQL and MongoDB using profiles.
-
+# 🚀 Docker Setup Guide 
+(FastAPI + PostgreSQL / MongoDB)
 
 ## 📦 Prerequisites
 
@@ -118,7 +116,6 @@ docker exec -it mongodb-container mongosh -u <vasu> -p 1234 --authenticationData
 
   * PostgreSQL → `postgres`
   * MongoDB → `mongodb`
-* Do NOT use `localhost` inside Docker.
 * Volumes persist data unless removed with `-v`.
 * Environment variables are only used during first initialization.
 
