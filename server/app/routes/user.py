@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from ..pydantic_models.user_model import User
+from ..pydantic_models.user_model import User, UserLogin
 
 from ..utils.serviceObject import getServiceObject
 
@@ -13,7 +13,7 @@ def register_user(user_data: User):
     return {"message": "User registered successfully"}
 
 @user_router.post("/login")
-def login_user(credentials: dict):
+def login_user(credentials: UserLogin):
     userObject.login_user(credentials)
     return {"message": "User logged in successfully"}
 
