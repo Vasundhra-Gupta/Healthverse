@@ -1,7 +1,8 @@
+from fastapi import Depends
+
 from ..connectDB import init_db
+from ..utils.dependency import get_db
 
-client = init_db()
+client = Depends(get_db)
 
-healthverse= client["healthverse"]
-
-users = healthverse["users"]
+users = client["healthverse"]["users"]
