@@ -1,36 +1,51 @@
-from fastapi.responses import JSONResponse
-from fastapi import HTTPException, Depends
+from fastapi import HTTPException
 from ...utils.dependency import get_db
 from ...pydantic_models.user_model import User
 from ...interfaces.user_interface import UserInterface
+
+from ...auth.password_handler import (hash_password, verify_password)
+from ...auth.jwt_handler import create_access_token
+from ...constants.errorCodes import CREATED, BAD_REQUEST
 import uuid
 
 
 class MongoUser (UserInterface):
+      def get_user(self, data, db):
+            return db["users"].find_one({"$or": [{"email": data}, {"username": data}]})
 
-      def register_user(self, user: User, db):
-            try: 
-                  user._id = str(uuid.uuid4())
-                  print(user.model_dump())
-                  res = db["users"].insert_one(user.model_dump())
-                  print(res)
-                  return JSONResponse(status_code=201, content={"message": "user registered successfully"})
-            except HTTPException as err:
-                  return JSONResponse(status_code=err.status_code, content={"message": err.detail})
-                  
+      def register_user(self, user, db):
+            print(user.model_dump())
 
-      def login_user(self, credentials):
-            print("Logging in user from MongoDB with credentials:", credentials)
+            existing_user = self.get_user(user.userinput, db)
 
-      def logout(self, userId):
-            print("Logged out", userId)
+            if existing_user:
+                  raise HTTPException(status_code=BAD_REQUEST, detail="User already exists.")
+            
+            hashed_password = hash_password(user.password)
 
-      def get_user_profile(self, user_id):
-            print("Getting user profile from MongoDB for user ID:", user_id)
+            new_user = {
+                  "_id": str(uuid.uuid4()),
+                  "username": user.username,
+                  "email": user.email,
+                  "password": hashed_password
+            }
+            db["users"].insert_one(new_user)
 
-      def update_user_profile(self, user_id, updated_data):
-            print("Updating user profile in MongoDB for user ID:", user_id, "with data:", updated_data)
-      
-      def delete_user(self, user_id):
-            print("Deleting user from MongoDB with user ID:", user_id)
+            return {"message": "User registered successfully"}    
 
+      def login_user(self, credentials, db):
+            user = self.get_user(credentials.userinput, db)
+
+            if not user:
+                  raise HTTPException(status_code=BAD_REQUEST, detail="Invalid credentials.")
+            
+            if not verify_password(credentials.password, user["password"]):
+                  raise HTTPException(status_code=BAD_REQUEST, detail="Invalid credentials.")
+            
+            token = create_access_token({"id": user["_id"]})
+            return {"access_token": token, "token_type": "bearer"}
+
+
+      def logout_user(self, token_payload, db):
+            # Implementation for logout user
+            pass
