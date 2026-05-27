@@ -3,6 +3,8 @@ from contextlib import asynccontextmanager
 from app.connectDB import init_db
 from app.routes.index import user_router, reports_router, appointments_router
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.sessions import SessionMiddleware
+import os
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -15,6 +17,7 @@ async def lifespan(app: FastAPI):
     
 app = FastAPI(lifespan=lifespan)
 
+app.add_middleware(SessionMiddleware, secret_key=os.getenv("SECRET_KEY")) 
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
 # app.add_middleware(auth_middleware)
