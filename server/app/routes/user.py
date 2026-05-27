@@ -24,5 +24,5 @@ async def google_login():
     return {"message": "Google login endpoint"}
 
 @user_router.patch("/logout")
-def logout_user(token_payload: dict = Depends(get_current_user), db=Depends(get_db)):
-    return userObject.logout_user(token_payload, db)
+def logout_user(current_user: User = Depends(get_current_user)):
+    return userObject.logout_user()

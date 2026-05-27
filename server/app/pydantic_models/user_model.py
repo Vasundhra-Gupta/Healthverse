@@ -1,9 +1,14 @@
 from typing import Optional
 from datetime import datetime
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from .enums.provider_enum import AuthProvider
 from .enums.role_enum import UserRole
 class User(BaseModel):
+
+      # use enums true
+      model_config = ConfigDict(
+            use_enum_values=True
+      )
       _id: str
       username: str = Field(..., min_length=3, max_length=20, pattern="^[a-zA-Z0-9_]+$")
       email: EmailStr 
@@ -12,10 +17,10 @@ class User(BaseModel):
       provider_id: Optional[str] = None
       role: UserRole= UserRole.USER
       created_at: datetime = Field(
-            default_factory=datetime.now()
+            default_factory=datetime.now
       )
       updated_at: datetime = Field(
-            default_factory=datetime.now()
+            default_factory=datetime.now
       )
 
 class UserLogin(BaseModel):

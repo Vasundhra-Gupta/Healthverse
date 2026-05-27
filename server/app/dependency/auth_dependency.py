@@ -1,13 +1,15 @@
 from fastapi import Depends, HTTPException
-from fastapi.security import OAuth2PasswordBearer
-
+from starlette.requests import Request
 from ..utils.dependency import get_db
 from ..constants.errorCodes import UNAUTHORIZED
 from ..auth.jwt_handler import verify_token
 
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/users/login")
+def get_current_user(request: Request, db=Depends(get_db) ):
+      token = request.cookies.get("access_token")
 
-def get_current_user(token: str = Depends(oauth2_scheme), db=Depends(get_db) ):
+      if not token:
+            raise HTTPException(status_code=UNAUTHORIZED, detail="Token missing.")
+      
       payload = verify_token(token)
       
       if payload is None:
