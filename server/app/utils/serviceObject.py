@@ -6,6 +6,9 @@ def getServiceObject(service_name):
                   case "user":
                         from ..services.mongodb.user_service import MongoUser
                         return MongoUser()
+                  case "report":
+                        from ..services.mongodb.report_service import MongoReport
+                        return MongoReport()
                   case _:
                         print("Invalid service name specified.")
                         return None
