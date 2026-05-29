@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from contextlib import asynccontextmanager
 from app.connectDB import init_db
-from app.routes.index import user_router, reports_router, appointments_router
+from app.routes.index import user_router, reports_router, appointments_router, upload_router
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 import os
@@ -22,6 +22,7 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, 
 
 # app.add_middleware(auth_middleware)
 app.include_router(user_router, prefix="/users", tags=["users"])
+app.include_router(upload_router, prefix="/uploads", tags=["uploads"])
 app.include_router(reports_router, prefix="/reports", tags=["reports"])
 app.include_router(appointments_router, prefix="/appointments", tags=["appointments"])
 
