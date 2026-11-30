@@ -23,7 +23,7 @@ import { SkeletonCard } from '../components/ui/Skeleton.jsx'
 import { EmptyState } from '../components/ui/EmptyState.jsx'
 import { SpeakButton } from '../components/ui/VoiceButton.jsx'
 import { getMealImageObjectUrl } from '../api/client.js'
-// import { gradeColor, scoreColor } from '../lib/colors.js'
+import { gradeColor, scoreColor } from '../lib/colors.js'
 import { fmt } from '../lib/format.js'
 
 export default function MealDetail() {
