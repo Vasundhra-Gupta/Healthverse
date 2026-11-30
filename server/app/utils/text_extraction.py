@@ -1,61 +1,24 @@
-import fitz
-import easyocr
+# Extract text from plain text file, scanned pdf, scanned image, digital image
 
-from pdf2image import convert_from_path
-
-
-reader = easyocr.Reader(["en"])
-
-def extract_text_from_image(self, image_path):
-
-      result = reader.readtext(image_path)
-
-      return "\n".join(
-            [item[1] for item in result]
-      )
-
-def extract_text_from_pdf(self, pdf_path):
-
-      doc = fitz.open(pdf_path)
-
-      text = ""
-
-      for page in doc:
-            text += page.get_text()
-
-      doc.close()
-
-      if text.strip():
-            return text
-
-      return self.extract_scanned_pdf(pdf_path)
-
-def extract_scanned_pdf(self, pdf_path):
-
-      pages = convert_from_path(pdf_path)
-
-      text = ""
-
-      for page in pages:
-
-            result = reader.readtext(page)
-
-            page_text = "\n".join(
-                  [item[1] for item in result]
-            )
-
-            text += page_text + "\n"
-
+def extract_from_text_file(imgPath):
+      with open(imgPath, 'r', encoding='utf-8') as f:
+            text = f.read()
       return text
 
-import os
-def extract_text(file_path):
-      extension = os.path.splitext(file_path)[1].lower()\
-      
-      if extension == ".pdf":
-            return extract_text_from_pdf(file_path)
-      if extension in [".jpg", ".jpeg", ".png", ".webp"]:
-            return extract_text_from_image(file_path)
-      
-      raise ValueError("Unsupported file type. Only PDF and image files are supported.")
-      
+def extract_from_pdf():
+      pass
+
+def extract_from_image():
+      pass
+
+def extract_text(imgPath):
+      extension = imgPath.split('.')[-1].lower()
+
+      match extension:
+            case 'txt':
+                  return extract_from_text_file
+            case 'pdf':
+                  return extract_from_pdf
+            case 'png' :
+                  return extract_from_image
+            

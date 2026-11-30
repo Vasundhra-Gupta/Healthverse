@@ -1,3 +1,19 @@
+# HealthVerse API v2
+
+Proactive AI health coach backend. FastAPI + SQLAlchemy + LLM-compatible client.
+
+> Educational only. Does not diagnose or change medication.
+
+## Quick start
+
+```bash
+cd backend
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+# edit .env — at minimum set LLM_API_KEY for Gemini, or point at Ollama
+uvicorn app.main:app --reload
+
 # 🚀 Docker Setup Guide 
 (FastAPI + PostgreSQL / MongoDB)
 
