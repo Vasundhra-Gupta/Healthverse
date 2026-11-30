@@ -1,0 +1,1 @@
+import{j as s}from"./index-Dfv_EQPK.js";function e({className:a=""}){return s.jsx("div",{className:`skeleton ${a}`})}function c(){return s.jsxs("div",{className:"card p-5 space-y-3",children:[s.jsx(e,{className:"h-4 w-1/3"}),s.jsx(e,{className:"h-6 w-2/3"}),s.jsx(e,{className:"h-3 w-full"}),s.jsx(e,{className:"h-3 w-4/5"})]})}export{c as S};

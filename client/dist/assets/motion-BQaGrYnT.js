@@ -1,0 +1,1 @@
+const t={initial:{opacity:0,y:12},enter:{opacity:1,y:0,transition:{duration:.2,ease:[.22,1,.36,1]}},exit:{opacity:0,y:-8,transition:{duration:.15}}},i={enter:{transition:{staggerChildren:.05,delayChildren:.05}}},a={initial:{opacity:0,y:10},enter:{opacity:1,y:0,transition:{type:"spring",stiffness:260,damping:24}}};export{a as i,i as l,t as p};

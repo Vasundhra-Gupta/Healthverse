@@ -1,0 +1,1 @@
+function e(r){return r==null||Number.isNaN(r)?"#94A3B8":r>=85?"#12A150":r>=70?"#7BC043":r>=55?"#F5A524":"#EF6A4C"}const n={great:"#12A150",good:"#7BC043",okay:"#F5A524","needs-work":"#EF6A4C",needs_work:"#EF6A4C",normal:"#12A150",high:"#D92D20",low:"#D92D20",borderline:"#F5A524",in_range:"#12A150",improved:"#12A150",worsened:"#EF6A4C",stable:"#F5A524"};export{n as a,e as s};
