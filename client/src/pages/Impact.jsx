@@ -34,7 +34,7 @@ import { Markdown } from '../components/Markdown.jsx'
 import { SpeakButton } from '../components/ui/VoiceButton.jsx'
 import { EmptyState } from '../components/ui/EmptyState.jsx'
 import { SkeletonCard } from '../components/ui/Skeleton.jsx'
-import { scoreColor } from '../lib/colors.js'
+// import { scoreColor } from '../lib/colors.js'
 import { fmt, shortDate } from '../lib/format.js'
 
 const VERDICT = {
