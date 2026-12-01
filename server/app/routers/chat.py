@@ -4,13 +4,13 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..deps import current_user, get_offset
-from ..errors import DomainError
 from ..models import ChatMessage, User
 from ..schemas import ChatIn
 from ..security import crypto
 from ..services import guardrails
 from ..services.context import build_context
 from ..services.llm import BASE_SYSTEM, llm
+from ..timeutil import to_iso_z
 
 router = APIRouter(tags=["chat"])
 
@@ -19,7 +19,7 @@ def _msgs(db: Session, user_id: int, limit: int = 10) -> list[dict]:
     rows = (
         db.query(ChatMessage)
         .filter(ChatMessage.user_id == user_id)
-        .order_by(ChatMessage.created_at.desc())
+        .order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc())
         .limit(limit)
         .all()
     )
@@ -50,7 +50,8 @@ def chat(
     reply = llm.ask(prompt, history=history, system=BASE_SYSTEM)
 
     if reply.startswith("[AI"):
-        return {"reply": reply, "safety": {"level": "error", "flags": []}}
+        return {"reply": "The AI is busy right now. Please try again in a minute.",
+                "safety": {"level": "error", "flags": []}}
 
     reply, flags = guardrails.apply(reply)
 
@@ -65,22 +66,37 @@ def chat(
 
 
 @router.get("/chat/history")
-def history(user: User = Depends(current_user), db: Session = Depends(get_db)):
+def history(
+    limit: int = 200,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
     rows = (
         db.query(ChatMessage)
         .filter(ChatMessage.user_id == user.id)
-        .order_by(ChatMessage.created_at.asc())
+        .order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc())
+        .limit(max(1, min(limit, 500)))
         .all()
     )
-    return [
-        {
+    rows.reverse()
+    out, last_user_level = [], "ok"
+    for r in rows:
+        content = crypto.decrypt(r.content_enc) or ""
+        item = {
             "id": r.id,
             "role": r.role,
-            "content": crypto.decrypt(r.content_enc) or "",
-            "created_at": r.created_at.isoformat(),
+            "content": content,
+            "created_at": to_iso_z(r.created_at),
         }
-        for r in rows
-    ]
+        if r.role == "user":
+            # Re-run the deterministic check so emergency/crisis replies keep
+            # their safety styling after a reload.
+            last_user_level = guardrails.check_input(content)["level"]
+        elif last_user_level in ("emergency", "crisis"):
+            item["safety"] = {"level": last_user_level, "flags": [last_user_level]}
+            last_user_level = "ok"
+        out.append(item)
+    return out
 
 
 @router.delete("/chat/history")

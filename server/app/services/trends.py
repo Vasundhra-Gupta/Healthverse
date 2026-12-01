@@ -1,5 +1,4 @@
 """Compact per-metric trend summaries used in prompts."""
-from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
 from ..models import Metric

@@ -1,6 +1,5 @@
 """Closed-loop: relate lab changes to habits between reports."""
 import json
-from datetime import timedelta
 
 import numpy as np
 from sqlalchemy.orm import Session

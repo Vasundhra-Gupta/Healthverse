@@ -1,19 +1,23 @@
-"""Extract nutrition via LLM vision, then score deterministically, then coach."""
+"""Extract nutrition (food database first, LLM vision/text second), score
+deterministically, then coach."""
 import base64
 import io
 import json
-from datetime import datetime
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, UnidentifiedImageError
 from sqlalchemy.orm import Session
 
-from ..errors import DomainError
+from ..errors import DomainError, LLMUnavailable
 from ..models import Meal, User
 from ..security import crypto
 from ..timeutil import local_date_str, local_now, to_iso_z, utc_now
-from . import guardrails, meal_scoring
+from . import food_db, guardrails, meal_scoring
 from .llm import llm
 from .profile import calorie_target, goal_phrase
+
+MEAL_TYPES = {"breakfast", "lunch", "dinner", "snack"}
+ALLOWED_TAGS = {"fried", "sugary_drink", "ultra_processed", "whole_grain",
+                "vegetables", "lean_protein"}
 
 EXTRACT_SYSTEM = (
     "You analyse food photos. Return strict JSON only. Never invent numbers "
@@ -37,7 +41,7 @@ Look at this meal photo and return JSON with these keys:
 
 Allowed tags ONLY: fried, sugary_drink, ultra_processed, whole_grain, vegetables, lean_protein.
 If not food, set is_food=false and stop.
-Max 15 items. All numeric fields must be numbers."""
+Max 15 items. All numeric fields must be numbers. Indian home-style portions are common."""
 
 COACH_PROMPT = """TASK:COACH_MEAL
 
@@ -68,12 +72,17 @@ def _default_meal_type(local_hour: int) -> str:
     return "dinner"
 
 
+def _meal_type(meal_type: str | None, offset: int) -> str:
+    mt = (meal_type or "").strip().lower()
+    return mt if mt in MEAL_TYPES else _default_meal_type(local_now(offset).hour)
+
+
 def _prepare_image(image_bytes: bytes) -> Image.Image:
     try:
         img = Image.open(io.BytesIO(image_bytes))
-    except Exception:
+        img = ImageOps.exif_transpose(img).convert("RGB")
+    except (UnidentifiedImageError, OSError, ValueError):
         raise DomainError("Not a readable image.", 400)
-    img = ImageOps.exif_transpose(img).convert("RGB")
     img.thumbnail((1024, 1024))
     return img
 
@@ -87,40 +96,36 @@ def _encode_jpeg_b64(img: Image.Image) -> str:
 def _coerce_num(v) -> float:
     try:
         n = float(v)
-        return max(0.0, n)
+        return max(0.0, n) if n == n else 0.0  # NaN guard
     except (TypeError, ValueError):
         return 0.0
 
 
 def _normalise_items(raw: list) -> list[dict]:
-    allowed_tags = {"fried", "sugary_drink", "ultra_processed", "whole_grain",
-                    "vegetables", "lean_protein"}
     out = []
-    for it in (raw or [])[:15]:
+    for it in (raw if isinstance(raw, list) else [])[:15]:
         if not isinstance(it, dict):
             continue
-        name = (it.get("name") or "").strip()
+        name = str(it.get("name") or "").strip()
         if not name:
             continue
-        out.append({
-            "name": name,
-            "portion": (it.get("portion") or "").strip(),
-            "calories": _coerce_num(it.get("calories")),
-            "protein_g": _coerce_num(it.get("protein_g")),
-            "carbs_g": _coerce_num(it.get("carbs_g")),
-            "fat_g": _coerce_num(it.get("fat_g")),
-            "sat_fat_g": _coerce_num(it.get("sat_fat_g")),
-            "fiber_g": _coerce_num(it.get("fiber_g")),
-            "sugar_g": _coerce_num(it.get("sugar_g")),
-            "sodium_mg": _coerce_num(it.get("sodium_mg")),
-        })
+        item = {"name": name[:80], "portion": str(it.get("portion") or "").strip()[:60]}
+        for k in food_db.NUTRIENT_KEYS:
+            item[k] = _coerce_num(it.get(k))
+        if it.get("food_id"):
+            item["food_id"] = str(it["food_id"])
+            item["quantity"] = _coerce_num(it.get("quantity")) or 1.0
+        out.append(item)
     return out
 
 
 def _sum_totals(items: list[dict]) -> dict:
-    keys = ["calories", "protein_g", "carbs_g", "fat_g", "sat_fat_g",
-            "fiber_g", "sugar_g", "sodium_mg"]
-    return {k: round(sum(i[k] for i in items), 1) for k in keys}
+    return {k: round(sum(i[k] for i in items), 1) for k in food_db.NUTRIENT_KEYS}
+
+
+def _confidence(value) -> str:
+    v = str(value or "").lower()
+    return v if v in ("low", "medium", "high") else "medium"
 
 
 def _day_summary(db: Session, user_id: int, local_date: str, calorie_target_v: int) -> dict:
@@ -142,7 +147,10 @@ def _day_summary(db: Session, user_id: int, local_date: str, calorie_target_v: i
 
 
 def _meal_payload(m: Meal) -> dict:
-    data = json.loads(crypto.decrypt(m.analysis_enc) or "{}")
+    try:
+        data = json.loads(crypto.decrypt(m.analysis_enc) or "{}")
+    except Exception:  # noqa: BLE001 — undecryptable row (e.g. key changed)
+        data = {}
     return {
         "id": m.id,
         "meal_type": m.meal_type,
@@ -150,6 +158,7 @@ def _meal_payload(m: Meal) -> dict:
         "name": data.get("name"),
         "confidence": data.get("confidence"),
         "notes": data.get("notes"),
+        "description": m.description,
         "items": data.get("items", []),
         "totals": data.get("totals", {}),
         "tags": data.get("tags", []),
@@ -166,71 +175,84 @@ def _meal_payload(m: Meal) -> dict:
 
 def _fallback_coach(score: int, grade: str, reasons: list[dict]) -> dict:
     negatives = [r for r in reasons if r["delta"] < 0]
-    summary = negatives[0]["reason"] if negatives else "A balanced choice for your goals."
+    positives = [r for r in reasons if r["delta"] > 0]
+    if score >= 80:
+        headline = "Lovely, balanced choice"
+    elif score >= 60:
+        headline = "A good meal with room to tweak"
+    elif score >= 40:
+        headline = "Okay meal — a few easy upgrades"
+    else:
+        headline = "Let's make the next one lighter"
+    summary = " ".join(filter(None, [
+        positives[0]["reason"] if positives else "",
+        negatives[0]["reason"] if negatives else "A balanced choice for your goals.",
+    ]))
     return {
-        "headline": f"Solid effort — {grade.lower()}",
+        "headline": headline,
         "summary": summary,
         "swaps": [
-            "Add a side of vegetables next time.",
-            "Choose water or unsweetened tea over sugary drinks.",
+            "Add a side of vegetables or salad next time.",
+            "Choose water, chaas or unsweetened tea over sugary drinks.",
             "Try a smaller portion of the heaviest item.",
         ],
         "tip": "Small changes repeated are what move your numbers.",
     }
 
 
-def analyse_meal(
-    db: Session,
-    user: User,
-    *,
-    description: str | None,
-    image_bytes: bytes | None,
-    meal_type: str | None,
-    offset: int,
-) -> dict:
-    now_local = local_now(offset)
-    ldate = local_date_str(offset)
-    mt = meal_type or _default_meal_type(now_local.hour)
-
-    image_b64 = None
-    thumbnail_img = None
-    if image_bytes is not None:
-        thumbnail_img = _prepare_image(image_bytes)
-        image_b64 = _encode_jpeg_b64(thumbnail_img)
-
+# ─── Extraction ───────────────────────────────────────────────────────────
+def _extract_with_llm(description: str | None, image_b64: str | None) -> dict:
+    prompt = EXTRACT_PROMPT
+    if description:
+        prompt += f"\n\nExtra context from the user: {description}"
     images = [llm._image_part(image_b64)] if image_b64 else None
-
-    if image_b64 or description:
-        prompt = EXTRACT_PROMPT
-        if description:
-            prompt += f"\n\nExtra context from the user: {description}"
-        data = llm.ask_json(prompt, system=EXTRACT_SYSTEM, images=images)
-    else:
-        raise DomainError("Provide an image or a description.", 422)
-
+    data = llm.ask_json(prompt, system=EXTRACT_SYSTEM, images=images)
     if not data.get("is_food", True):
         raise DomainError("I couldn't find food in that. Try a clearer photo or describe it.", 422)
-
     items = _normalise_items(data.get("items"))
-    totals = _sum_totals(items)
-    tags = [t for t in (data.get("tags") or []) if t in {
-        "fried", "sugary_drink", "ultra_processed", "whole_grain",
-        "vegetables", "lean_protein",
-    }]
-    allergens = [a for a in (data.get("allergens_detected") or []) if isinstance(a, str)]
+    if not items:
+        raise DomainError("I couldn't work out the foods. Try describing them, e.g. '2 roti, dal'.", 422)
+    return {
+        "name": str(data.get("meal_name") or "Meal")[:80],
+        "confidence": _confidence(data.get("confidence")),
+        "notes": str(data.get("notes") or "")[:300],
+        "items": items,
+        "tags": [t for t in (data.get("tags") or []) if t in ALLOWED_TAGS],
+        "allergens": [a for a in (data.get("allergens_detected") or []) if isinstance(a, str)],
+    }
 
+
+def _from_food_db(parsed: dict, note: str) -> dict:
+    return {
+        "name": parsed["name"],
+        "confidence": "high" if not parsed["unmatched"] else "medium",
+        "notes": note,
+        "items": _normalise_items(parsed["items"]),
+        "tags": parsed["tags"],
+        "allergens": parsed["allergens"],
+    }
+
+
+# ─── Scoring, coaching, saving ────────────────────────────────────────────
+def _finalise(
+    db: Session, user: User, data: dict, *, meal_type: str, source: str,
+    description: str | None, image_b64: str | None, offset: int,
+) -> dict:
+    ldate = local_date_str(offset)
+    items = data["items"]
+    totals = _sum_totals(items)
     target, _ = calorie_target(user)
     flags = meal_scoring.lab_flags(db, user.id)
 
     scored = meal_scoring.score_meal(
         totals=totals,
-        tags=tags,
-        meal_type=mt,
+        tags=data["tags"],
+        meal_type=meal_type,
         calorie_target=target,
         flags=flags,
         allergies=user.allergies,
         item_names=[i["name"] for i in items],
-        allergens_detected=allergens,
+        allergens_detected=data["allergens"],
     )
 
     day_so_far = _day_summary(db, user.id, ldate, target)
@@ -238,14 +260,14 @@ def analyse_meal(
         goal=goal_phrase(user),
         cal=target,
         consumed=int(day_so_far["calories"]),
-        name=(data.get("meal_name") or "Meal"),
+        name=data["name"],
         totals=json.dumps(totals),
         reasons=json.dumps(scored["reasons"]),
         score=scored["score"],
         flags=", ".join(flags) or "none",
     )
     try:
-        coach_raw = llm.ask_json(coach_prompt)
+        coach_raw = llm.ask_json(coach_prompt, fast=True)
         coach = {
             "headline": str(coach_raw.get("headline", ""))[:120],
             "summary": str(coach_raw.get("summary", "")),
@@ -254,29 +276,32 @@ def analyse_meal(
         }
         coach["headline"], _ = guardrails.apply(coach["headline"], add_disclaimer=False)
         coach["summary"], _ = guardrails.apply(coach["summary"], add_disclaimer=False)
-    except Exception:
+        coach["tip"], _ = guardrails.apply(coach["tip"], add_disclaimer=False)
+        if not coach["headline"] and not coach["summary"]:
+            raise ValueError("empty coach")
+    except Exception:  # noqa: BLE001 — coaching is optional, the score is not
         coach = _fallback_coach(scored["score"], scored["grade"], scored["reasons"])
 
     payload = {
-        "name": (data.get("meal_name") or "Meal")[:80],
-        "confidence": data.get("confidence", "medium"),
-        "notes": data.get("notes", ""),
+        "name": data["name"],
+        "confidence": data["confidence"],
+        "notes": data["notes"],
         "items": items,
         "totals": totals,
-        "tags": tags,
+        "tags": data["tags"],
         "grade": scored["grade"],
         "reasons": scored["reasons"],
         "warnings": scored["warnings"],
         "coach": coach,
-        "meal_type": mt,
-        "source": "photo" if image_b64 else "text",
+        "meal_type": meal_type,
+        "source": source,
         "description": description,
     }
 
     meal = Meal(
         user_id=user.id,
-        meal_type=mt,
-        source=payload["source"],
+        meal_type=meal_type,
+        source=source,
         description=description,
         local_date=ldate,
         created_at=utc_now(),
@@ -294,6 +319,55 @@ def analyse_meal(
     return out
 
 
+# ─── Public entry points ──────────────────────────────────────────────────
+def analyse_meal(
+    db: Session,
+    user: User,
+    *,
+    description: str | None,
+    image_bytes: bytes | None,
+    meal_type: str | None,
+    offset: int,
+) -> dict:
+    """Photo (optionally with a note) or free text."""
+    mt = _meal_type(meal_type, offset)
+    description = (description or "").strip() or None
+
+    if image_bytes is not None:
+        image_b64 = _encode_jpeg_b64(_prepare_image(image_bytes))
+        data = _extract_with_llm(description, image_b64)
+        return _finalise(db, user, data, meal_type=mt, source="photo",
+                         description=description, image_b64=image_b64, offset=offset)
+
+    if not description:
+        raise DomainError("Provide an image or a description.", 422)
+
+    # 1) Food database: instant, works without the AI
+    parsed = food_db.analyse_text(description)
+    if parsed["items"] and not parsed["unmatched"]:
+        data = _from_food_db(parsed, "Matched from the HealthVerse food database.")
+        return _finalise(db, user, data, meal_type=mt, source="text",
+                         description=description, image_b64=None, offset=offset)
+
+    # 2) AI for anything the database didn't recognise
+    try:
+        data = _extract_with_llm(description, None)
+    except (LLMUnavailable, DomainError) as e:
+        if parsed["items"]:
+            missed = ", ".join(parsed["unmatched"])
+            note = (f"Logged from the food database. Couldn't recognise: {missed}. "
+                    "Add those separately if they matter.")
+            data = _from_food_db(parsed, note)
+        elif isinstance(e, LLMUnavailable):
+            raise DomainError(
+                "The AI is busy and I couldn't match those foods. Try simple names like "
+                "'2 roti, dal, salad' or pick foods from the list.", 503)
+        else:
+            raise
+    return _finalise(db, user, data, meal_type=mt, source="text",
+                     description=description, image_b64=None, offset=offset)
+
+
 def meal_from_text(
     db: Session, user: User, *, description: str, meal_type: str | None, offset: int
 ) -> dict:
@@ -301,6 +375,20 @@ def meal_from_text(
         db, user, description=description, image_bytes=None,
         meal_type=meal_type, offset=offset,
     )
+
+
+def meal_from_foods(
+    db: Session, user: User, *, selection: list[dict], meal_type: str | None,
+    note: str | None, offset: int,
+) -> dict:
+    """Log foods picked from the database UI: [{food_id, quantity}]."""
+    parsed = food_db.items_from_selection(selection)
+    if not parsed["items"]:
+        raise DomainError("Pick at least one food from the list.", 422)
+    data = _from_food_db(parsed, "Logged from the HealthVerse food database.")
+    return _finalise(db, user, data, meal_type=_meal_type(meal_type, offset),
+                     source="food_db", description=(note or "").strip() or None,
+                     image_b64=None, offset=offset)
 
 
 def meal_detail(db: Session, user: User, meal_id: int, offset: int) -> dict:

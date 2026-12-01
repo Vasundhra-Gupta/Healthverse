@@ -1,5 +1,7 @@
-"""Meals: photo upload, text, today, list, detail, image, delete."""
-from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
+"""Meals: photo upload, text, food-database picks, today, list, detail, image, delete."""
+import re
+
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
@@ -7,13 +9,15 @@ from ..database import get_db
 from ..deps import current_user, get_offset
 from ..errors import DomainError
 from ..models import Meal, User
-from ..schemas import TextMealIn
+from ..schemas import FoodMealIn, TextMealIn
 from ..services import meal_vision
 from ..services.profile import calorie_target
-from ..timeutil import local_date_str, to_iso_z
+from ..timeutil import local_date_str
 
 router = APIRouter(tags=["meals"])
 settings = get_settings()
+
+_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 @router.post("/meals/photo")
@@ -47,6 +51,21 @@ def analyse_text(
     )
 
 
+@router.post("/meals/foods")
+def log_from_foods(
+    body: FoodMealIn,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+    offset: int = Depends(get_offset),
+):
+    """Log foods picked from the food database (no AI needed for the numbers)."""
+    return meal_vision.meal_from_foods(
+        db, user,
+        selection=[i.model_dump() for i in body.items],
+        meal_type=body.meal_type, note=body.note, offset=offset,
+    )
+
+
 @router.get("/meals/today")
 def today(
     user: User = Depends(current_user),
@@ -62,7 +81,7 @@ def today(
     )
     target, _ = calorie_target(user)
     meals = [meal_vision._meal_payload(m) for m in rows]
-    kcal = sum(m["totals"].get("calories", 0) for m in meals)
+    kcal = sum((m["totals"] or {}).get("calories", 0) or 0 for m in meals)
     scores = [m["score"] for m in meals if m["score"] is not None]
     return {
         "summary": {
@@ -81,17 +100,18 @@ def today(
 def list_meals(
     date: str | None = None,
     limit: int = 20,
-    offset_q: int = 0,
+    skip: int = Query(default=0, alias="offset", ge=0),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
-    offset_tz: int = Depends(get_offset),
 ):
     q = db.query(Meal).filter(Meal.user_id == user.id)
     if date:
+        if not _DATE.match(date):
+            raise DomainError("date must be YYYY-MM-DD.", 422)
         q = q.filter(Meal.local_date == date)
     rows = (
-        q.order_by(Meal.created_at.desc())
-        .offset(max(0, offset_q))
+        q.order_by(Meal.created_at.desc(), Meal.id.desc())
+        .offset(skip)
         .limit(max(1, min(limit, 100)))
         .all()
     )
@@ -99,9 +119,7 @@ def list_meals(
     items = []
     for m in rows:
         payload = meal_vision._meal_payload(m)
-        payload["day"] = {
-            "calorie_target": target,
-        }
+        payload["day"] = {"calorie_target": target}
         items.append(payload)
     return items
 
@@ -123,7 +141,10 @@ def image(
     db: Session = Depends(get_db),
 ):
     data = meal_vision.meal_image_bytes(db, user, meal_id)
-    return Response(content=data, media_type="image/jpeg")
+    return Response(
+        content=data, media_type="image/jpeg",
+        headers={"Cache-Control": "private, max-age=86400"},
+    )
 
 
 @router.delete("/meals/{meal_id}")

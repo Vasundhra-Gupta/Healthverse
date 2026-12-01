@@ -7,7 +7,6 @@ from ..deps import current_user, get_offset
 from ..models import DailyLog, User
 from ..schemas import CheckinAnswerIn
 from ..services import checkins as checkins_service
-from ..timeutil import local_date_str
 
 router = APIRouter(tags=["checkins"])
 
@@ -50,7 +49,7 @@ def log(
         db.query(DailyLog)
         .filter(DailyLog.user_id == user.id)
         .order_by(DailyLog.date.desc())
-        .limit(days)
+        .limit(max(1, min(days, 90)))
         .all()
     )
     return [

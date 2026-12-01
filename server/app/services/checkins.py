@@ -1,13 +1,12 @@
 """Proactive, adaptive daily check-ins."""
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..errors import DomainError
 from ..models import CheckIn, DailyLog, Meal, User
-from ..timeutil import local_date_str, local_now, utc_now
+from ..timeutil import as_utc, local_date_str, local_now, utc_now
 from .profile import goal_phrase
 
 MAX_PENDING = 4
@@ -19,13 +18,9 @@ GOAL_TITLES = ["Lose weight", "Gain muscle", "Maintain", "Eat healthier", "Manag
 MOODS = ["great", "good", "neutral", "low", "stressed"]
 
 
-def _has_answer_today(db: Session, user_id: int, key: str, date: str) -> bool:
-    return (
-        db.query(CheckIn)
-        .filter(CheckIn.user_id == user_id, CheckIn.date == date, CheckIn.key == key)
-        .first()
-        is not None
-    )
+INT_KEYS = {"energy", "water_glasses", "activity_minutes", "goal_progress"}
+LOG_KEYS = {"sleep_hours", "energy", "water_glasses", "activity_minutes", "weight_kg",
+            "goal_progress", "mood"}
 
 
 def _candidates(db: Session, user: User, offset: int, date: str) -> list[dict]:
@@ -112,7 +107,8 @@ def _candidates(db: Session, user: User, offset: int, date: str) -> list[dict]:
         .order_by(CheckIn.answered_at.desc())
         .first()
     )
-    if user.goal_type and (not last_gp or last_gp.answered_at < utc_now() - timedelta(days=7)):
+    stale = not last_gp or as_utc(last_gp.answered_at) < utc_now() - timedelta(days=7)
+    if user.goal_type and stale:
         items.append({
             "key": "goal_progress", "kind": "scale",
             "prompt": f"How is progress toward your goal to {goal_phrase(user)}?",
@@ -138,8 +134,10 @@ def ensure_today(db: Session, user: User, offset: int) -> dict:
     )
     existing_keys = {c.key for c in existing}
     pending_count = sum(1 for c in existing if c.status == "pending")
+    total = len(existing)
 
-    if pending_count < MAX_PENDING and len(existing) < MAX_TOTAL:
+    if pending_count < MAX_PENDING and total < MAX_TOTAL:
+        added = False
         for cand in _candidates(db, user, offset, date):
             if cand["key"] in existing_keys:
                 continue
@@ -149,9 +147,12 @@ def ensure_today(db: Session, user: User, offset: int) -> dict:
             ))
             existing_keys.add(cand["key"])
             pending_count += 1
-            if pending_count >= MAX_PENDING or len(existing) >= MAX_TOTAL:
+            total += 1
+            added = True
+            if pending_count >= MAX_PENDING or total >= MAX_TOTAL:
                 break
-        db.commit()
+        if added:
+            db.commit()
 
     rows = (
         db.query(CheckIn)
@@ -208,6 +209,15 @@ def _feedback(key: str, value) -> str:
     if key == "energy":
         return ("Low energy tip: a short walk or a glass of water can help."
                 if int(value) <= 2 else "Good energy — keep the momentum.")
+    if key == "activity_minutes":
+        return ("Nice moving today — even 10-minute walks after meals add up."
+                if float(value) >= 20 else "A 10-minute walk after dinner is an easy win.")
+    if key == "mood":
+        return ("Rough day? Be gentle with yourself — a short walk or early night helps."
+                if value in ("low", "stressed") else "Love that. Keep doing what's working.")
+    if key == "goal_progress":
+        return ("Progress isn't linear — pick one small habit for this week."
+                if int(value) <= 2 else "You're moving in the right direction.")
     if key.startswith("meal_feel_"):
         if value == "heavy":
             return "Feeling heavy? A slightly smaller portion next time often helps."
@@ -229,6 +239,8 @@ def apply_answer(db: Session, user: User, checkin_id: int, answer) -> dict:
         raise DomainError("Already answered.", 409)
 
     value = _validate(c, answer)
+    if c.key in INT_KEYS:
+        value = int(round(float(value)))
     c.answer = str(value)
     c.status = "answered"
     c.answered_at = utc_now()
@@ -238,7 +250,7 @@ def apply_answer(db: Session, user: User, checkin_id: int, answer) -> dict:
         user.goal_type = str(value)
     elif key == "baseline_satisfaction":
         user.baseline_satisfaction = int(value)
-    elif key in ("sleep_hours", "energy", "water_glasses", "activity_minutes", "weight_kg", "goal_progress"):
+    elif key in LOG_KEYS:
         log = (
             db.query(DailyLog)
             .filter(DailyLog.user_id == user.id, DailyLog.date == c.date)
@@ -247,19 +259,9 @@ def apply_answer(db: Session, user: User, checkin_id: int, answer) -> dict:
         if log is None:
             log = DailyLog(user_id=user.id, date=c.date)
             db.add(log)
-        setattr(log, key, value)
+        setattr(log, key, str(value) if key == "mood" else value)
         if key == "weight_kg":
             user.weight_kg = float(value)
-    elif key == "mood":
-        log = (
-            db.query(DailyLog)
-            .filter(DailyLog.user_id == user.id, DailyLog.date == c.date)
-            .first()
-        )
-        if log is None:
-            log = DailyLog(user_id=user.id, date=c.date)
-            db.add(log)
-        log.mood = str(value)
 
     db.commit()
     remaining = (

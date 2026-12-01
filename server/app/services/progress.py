@@ -5,12 +5,12 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..models import CheckIn, DailyLog, Document, Meal, Metric, User
-from ..timeutil import local_date_str
+from ..timeutil import local_date_range, local_date_str
 
 
-def _date_range(days: int, end_offset: int) -> list[str]:
-    end = datetime.utcnow().date()
-    return [(end - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(days)]
+def _date_range(days: int, offset: int) -> list[str]:
+    """Last `days` dates in the user's LOCAL timezone (newest first)."""
+    return local_date_range(days, offset)
 
 
 def _activity_map(db: Session, user_id: int, dates: list[str]) -> dict[str, dict]:
@@ -27,64 +27,76 @@ def _activity_map(db: Session, user_id: int, dates: list[str]) -> dict[str, dict
         .all()
     )
     logs = (
-        db.query(DailyLog.date)
+        db.query(DailyLog)
         .filter(DailyLog.user_id == user_id, DailyLog.date.in_(dates))
         .all()
     )
-    out = {d: {"meals": 0, "avg_score": None, "checkins": 0, "has_log": False} for d in dates}
+    out = {d: {"meals": 0, "avg_score": None, "checkins": 0, "has_log": False, "log": None}
+           for d in dates}
     for d, cnt, avg in meals:
         out[d]["meals"] = cnt
         out[d]["avg_score"] = round(avg, 1) if avg is not None else None
     for d, cnt in checkins:
         out[d]["checkins"] = cnt
-    for (d,) in logs:
-        out[d]["has_log"] = True
-    for d, v in out.items():
+    for log in logs:
+        out[log.date]["has_log"] = True
+        out[log.date]["log"] = log
+    for v in out.values():
         v["active"] = v["meals"] > 0 or v["checkins"] > 0 or v["has_log"]
     return out
 
 
 def _streak(activity: dict[str, dict], today: str) -> dict:
-    dates = sorted(activity.keys())
-    active = [d for d in dates if activity[d]["active"]]
+    active = sorted(d for d, v in activity.items() if v["active"])
     if not active:
         return {"current": 0, "longest": 0, "active_today": False, "at_risk": False}
 
     longest = cur = 1
-    for i in range(1, len(active)):
-        prev = datetime.strptime(active[i - 1], "%Y-%m-%d")
-        curr = datetime.strptime(active[i], "%Y-%m-%d")
-        if (curr - prev).days == 1:
-            cur += 1
-            longest = max(longest, cur)
-        else:
-            cur = 1
+    for prev_s, curr_s in zip(active, active[1:]):
+        prev = datetime.strptime(prev_s, "%Y-%m-%d")
+        curr = datetime.strptime(curr_s, "%Y-%m-%d")
+        cur = cur + 1 if (curr - prev).days == 1 else 1
+        longest = max(longest, cur)
 
-    # Current streak ending today (or yesterday)
+    # Current streak ending today (or yesterday — today isn't over yet)
+    active_set = set(active)
     current = 0
     today_dt = datetime.strptime(today, "%Y-%m-%d")
-    for offset in (0, 1):
-        d = (today_dt - timedelta(days=offset)).strftime("%Y-%m-%d")
-        if d in active:
-            start = d
-            current = 1
-            probe = datetime.strptime(d, "%Y-%m-%d")
-            while True:
+    for start_back in (0, 1):
+        probe = today_dt - timedelta(days=start_back)
+        if probe.strftime("%Y-%m-%d") in active_set:
+            while probe.strftime("%Y-%m-%d") in active_set:
+                current += 1
                 probe -= timedelta(days=1)
-                s = probe.strftime("%Y-%m-%d")
-                if s in active:
-                    current += 1
-                else:
-                    break
             break
 
-    active_today = activity.get(today, {}).get("active", False)
+    active_today = today in active_set
     return {
         "current": current,
-        "longest": longest,
+        "longest": max(longest, current),
         "active_today": active_today,
         "at_risk": current > 0 and not active_today,
     }
+
+
+def _wellbeing(activity: dict[str, dict], days: list[str]) -> float | None:
+    """0–100 from sleep, water, energy and movement logged this week."""
+    logs = [activity[d]["log"] for d in days if activity[d]["log"] is not None]
+    parts: list[float] = []
+    sleep = [l.sleep_hours for l in logs if l.sleep_hours is not None]
+    if sleep:
+        avg = sum(sleep) / len(sleep)
+        parts.append(100 if 7 <= avg <= 9 else max(0.0, 100 - abs(avg - 8) * 25))
+    water = [l.water_glasses for l in logs if l.water_glasses is not None]
+    if water:
+        parts.append(min(100.0, sum(water) / len(water) / 8 * 100))
+    energy = [l.energy for l in logs if l.energy is not None]
+    if energy:
+        parts.append((sum(energy) / len(energy) - 1) / 4 * 100)
+    moves = [l.activity_minutes for l in logs if l.activity_minutes is not None]
+    if moves:
+        parts.append(min(100.0, sum(moves) / len(moves) / 30 * 100))
+    return round(sum(parts) / len(parts), 1) if parts else None
 
 
 def _weekly_score(activity: dict[str, dict], days: list[str], checkins_total: int) -> dict:
@@ -95,19 +107,8 @@ def _weekly_score(activity: dict[str, dict], days: list[str], checkins_total: in
 
     scores = [activity[d]["avg_score"] for d in days if activity[d]["avg_score"] is not None]
     nutrition = round(sum(scores) / len(scores), 1) if scores else None
-
     consistency = round(active_days / 7 * 100, 1)
-
-    sleep_vals = []
-    energy_vals = []
-    water_vals = []
-    # We pull them lazily via _daily_logs elsewhere; keep simple here.
-    from ..models import DailyLog as _DL  # local import to avoid circulars
-    # NOTE: caller passes already-computed values via `components_extra` in real
-    # use; here we keep it deterministic and conservative.
-    wellbeing_available = False
-    wellbeing = None
-
+    wellbeing = _wellbeing(activity, days)
     engagement = round(min(1.0, checkins_total / 14) * 100, 1)
 
     components = {}
@@ -117,13 +118,13 @@ def _weekly_score(activity: dict[str, dict], days: list[str], checkins_total: in
     if nutrition is not None:
         components["nutrition"] = {
             "value": nutrition, "weight": 0.40, "available": True,
-            "detail": f"Average meal score {nutrition}",
+            "detail": f"Average meal score {nutrition:g}",
         }
         total += nutrition * 0.40
         total_w += 0.40
     else:
         components["nutrition"] = {"value": 0, "weight": 0.40, "available": False,
-                                    "detail": "Log meals to include nutrition"}
+                                   "detail": "Log meals to include nutrition"}
 
     components["consistency"] = {
         "value": consistency, "weight": 0.20, "available": True,
@@ -132,17 +133,22 @@ def _weekly_score(activity: dict[str, dict], days: list[str], checkins_total: in
     total += consistency * 0.20
     total_w += 0.20
 
-    components["wellbeing"] = {
-        "value": wellbeing or 0, "weight": 0.25, "available": wellbeing_available,
-        "detail": "Log sleep/water/energy to include" if not wellbeing_available else "Based on sleep, water, energy",
-    }
-    if wellbeing_available:
+    if wellbeing is not None:
+        components["wellbeing"] = {
+            "value": wellbeing, "weight": 0.25, "available": True,
+            "detail": "Based on your sleep, water, energy and movement",
+        }
         total += wellbeing * 0.25
         total_w += 0.25
+    else:
+        components["wellbeing"] = {
+            "value": 0, "weight": 0.25, "available": False,
+            "detail": "Answer sleep / water / energy check-ins to include",
+        }
 
     components["engagement"] = {
         "value": engagement, "weight": 0.15, "available": True,
-        "detail": f"{checkins_total} check-ins answered",
+        "detail": f"{checkins_total} check-in{'s' if checkins_total != 1 else ''} answered",
     }
     total += engagement * 0.15
     total_w += 0.15
@@ -157,7 +163,7 @@ def _weekly_score(activity: dict[str, dict], days: list[str], checkins_total: in
     elif score >= 50:
         label = "Steady"
     else:
-        label = "Getting started"
+        label = "Building"
 
     return {
         "score": score,
@@ -174,7 +180,8 @@ def summary(db: Session, user: User, offset: int) -> dict:
     checkins_total = sum(activity[d]["checkins"] for d in days)
     week = _weekly_score(activity, days, checkins_total)
 
-    prev_days = [(datetime.strptime(today, "%Y-%m-%d") - timedelta(days=7 + i)).strftime("%Y-%m-%d") for i in range(7)]
+    today_dt = datetime.strptime(today, "%Y-%m-%d")
+    prev_days = [(today_dt - timedelta(days=7 + i)).strftime("%Y-%m-%d") for i in range(7)]
     prev_activity = _activity_map(db, user.id, prev_days)
     prev_checkins = sum(prev_activity[d]["checkins"] for d in prev_days)
     prev = _weekly_score(prev_activity, prev_days, prev_checkins)
@@ -183,14 +190,13 @@ def summary(db: Session, user: User, offset: int) -> dict:
     if week["score"] is not None and prev["score"] is not None:
         delta = round(week["score"] - prev["score"], 1)
 
-    streak_days = _date_range(365, offset)
-    streak_activity = _activity_map(db, user.id, streak_days)
-    streak = _streak(streak_activity, today)
+    streak_days = _date_range(400, offset)
+    streak = _streak(_activity_map(db, user.id, streak_days), today)
 
     badges = _badges(db, user.id, streak, week)
 
     return {
-        "week": week,
+        "week": {**week, "delta": delta},
         "previous_week_score": prev["score"],
         "delta": delta,
         "streak": streak,
@@ -199,35 +205,31 @@ def summary(db: Session, user: User, offset: int) -> dict:
     }
 
 
+def _any_metric_improved(db: Session, user_id: int) -> bool:
+    from .loop import _verdict  # local import: loop imports llm
+
+    grouped: dict[str, list[Metric]] = {}
+    for r in db.query(Metric).filter(Metric.user_id == user_id).all():
+        grouped.setdefault(r.name, []).append(r)
+    for series in grouped.values():
+        if len(series) < 2:
+            continue
+        series.sort(key=lambda m: m.recorded_at)
+        if _verdict(series[0], series[-1]) == "improved":
+            return True
+    return False
+
+
 def _badges(db: Session, user_id: int, streak: dict, week: dict) -> list[dict]:
     meals_count = db.query(func.count(Meal.id)).filter(Meal.user_id == user_id).scalar() or 0
     docs_count = db.query(func.count(Document.id)).filter(Document.user_id == user_id).scalar() or 0
-    nutrition = week["components"].get("nutrition", {}).get("value", 0) if week["components"] else 0
-
-    # Improved metric?
-    improved = False
-    from .loop import impact
+    nutrition = (week.get("components") or {}).get("nutrition", {})
+    nutrition = nutrition.get("value", 0) if nutrition.get("available") else 0
     try:
-        rows = db.query(Metric).filter(Metric.user_id == user_id).all()
-        grouped = {}
-        for r in rows:
-            grouped.setdefault(r.name, []).append(r)
-        for series in grouped.values():
-            if len(series) >= 2 and impact:
-                pass  # cheap inline check below
-        # Quick inline check
-        for series in grouped.values():
-            series.sort(key=lambda m: m.recorded_at)
-            if len(series) < 2:
-                continue
-            from .loop import _verdict
-            if _verdict(series[0], series[-1]) == "improved":
-                improved = True
-                break
-    except Exception:
+        improved = _any_metric_improved(db, user_id)
+    except Exception:  # noqa: BLE001
         improved = False
 
-    # Sleep champion, hydration (last 7 logs)
     recent_logs = (
         db.query(DailyLog)
         .filter(DailyLog.user_id == user_id)
@@ -238,62 +240,51 @@ def _badges(db: Session, user_id: int, streak: dict, week: dict) -> list[dict]:
     sleep_vals = [l.sleep_hours for l in recent_logs if l.sleep_hours is not None]
     water_vals = [l.water_glasses for l in recent_logs if l.water_glasses is not None]
 
+    def badge(bid, title, description, have, need, icon):
+        return {"id": bid, "title": title, "description": description, "icon": icon,
+                "earned": have >= need, "progress": f"{min(int(have), need)}/{need}"}
+
+    sleep_ok = len(sleep_vals) >= 5 and sum(sleep_vals) / len(sleep_vals) >= 7
+    water_ok = len(water_vals) >= 5 and sum(water_vals) / len(water_vals) >= 6
     return [
-        {"id": "first_meal", "title": "First meal",
-         "description": "Log your first meal", "earned": meals_count >= 1,
-         "progress": f"{min(meals_count, 1)}/1"},
-        {"id": "meals_10", "title": "10 meals",
-         "description": "Log 10 meals", "earned": meals_count >= 10,
-         "progress": f"{min(meals_count, 10)}/10"},
-        {"id": "meals_50", "title": "50 meals",
-         "description": "Log 50 meals", "earned": meals_count >= 50,
-         "progress": f"{min(meals_count, 50)}/50"},
-        {"id": "streak_3", "title": "3-day streak",
-         "description": "Stay active 3 days in a row", "earned": streak["longest"] >= 3,
-         "progress": f"{min(streak['longest'], 3)}/3"},
-        {"id": "streak_7", "title": "7-day streak",
-         "description": "A full week of activity", "earned": streak["longest"] >= 7,
-         "progress": f"{min(streak['longest'], 7)}/7"},
-        {"id": "streak_30", "title": "30-day streak",
-         "description": "A whole month of consistency", "earned": streak["longest"] >= 30,
-         "progress": f"{min(streak['longest'], 30)}/30"},
-        {"id": "balanced_week", "title": "Balanced week",
-         "description": "Nutrition ≥ 75 for the week", "earned": nutrition >= 75,
-         "progress": f"{int(nutrition)}/75"},
-        {"id": "sleep_champ", "title": "Sleep champ",
+        badge("first_meal", "First meal", "Log your first meal", meals_count, 1, "utensils"),
+        badge("meals_10", "10 meals", "Log 10 meals", meals_count, 10, "utensils"),
+        badge("meals_50", "50 meals", "Log 50 meals", meals_count, 50, "chef"),
+        badge("streak_3", "3-day streak", "Stay active 3 days in a row", streak["longest"], 3, "flame"),
+        badge("streak_7", "7-day streak", "A full week of activity", streak["longest"], 7, "flame"),
+        badge("streak_30", "30-day streak", "A whole month of consistency", streak["longest"], 30, "crown"),
+        {**badge("balanced_week", "Balanced week", "Nutrition ≥ 75 for the week",
+                 nutrition, 75, "leaf")},
+        {"id": "sleep_champ", "title": "Sleep champ", "icon": "moon",
          "description": "Average ≥7h over 5 sleep logs",
-         "earned": len(sleep_vals) >= 5 and (sum(sleep_vals) / len(sleep_vals)) >= 7,
-         "progress": f"{len(sleep_vals)}/5"},
-        {"id": "hydrated", "title": "Hydrated",
+         "earned": sleep_ok, "progress": f"{min(len(sleep_vals), 5)}/5"},
+        {"id": "hydrated", "title": "Hydrated", "icon": "droplets",
          "description": "Average ≥6 glasses over 5 water logs",
-         "earned": len(water_vals) >= 5 and (sum(water_vals) / len(water_vals)) >= 6,
-         "progress": f"{len(water_vals)}/5"},
-        {"id": "reporter", "title": "Reporter",
-         "description": "Upload your first lab report", "earned": docs_count >= 1,
-         "progress": f"{min(docs_count, 1)}/1"},
-        {"id": "lab_improver", "title": "Lab improver",
+         "earned": water_ok, "progress": f"{min(len(water_vals), 5)}/5"},
+        badge("reporter", "Reporter", "Upload your first lab report", docs_count, 1, "file"),
+        {"id": "lab_improver", "title": "Lab improver", "icon": "trending",
          "description": "Any metric improved between reports", "earned": improved,
          "progress": "1/1" if improved else "0/1"},
     ]
 
 
 def history(db: Session, user: User, offset: int, weeks: int = 8) -> list[dict]:
+    weeks = max(1, min(weeks, 26))
     today = datetime.strptime(local_date_str(offset), "%Y-%m-%d").date()
     out = []
     for w in range(weeks):
         end = today - timedelta(days=w * 7)
-        end_str = end.strftime("%Y-%m-%d")
         days = [(end - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(7)]
         activity = _activity_map(db, user.id, days)
         checkins_total = sum(activity[d]["checkins"] for d in days)
         score = _weekly_score(activity, days, checkins_total)["score"]
-        out.append({"week_end": end_str, "score": score})
+        out.append({"week_end": end.strftime("%Y-%m-%d"), "score": score})
     out.reverse()
     return out
 
 
 def calendar(db: Session, user: User, offset: int, days: int = 60) -> list[dict]:
-    dates = _date_range(days, offset)
+    dates = _date_range(max(7, min(days, 370)), offset)
     activity = _activity_map(db, user.id, dates)
     return [
         {

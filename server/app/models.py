@@ -51,6 +51,7 @@ class Document(Base):
     metrics: Mapped[list["Metric"]] = relationship(
         back_populates="document", cascade="all, delete-orphan"
     )
+    chunks: Mapped[list["Chunk"]] = relationship(cascade="all, delete-orphan")
 
 
 class Metric(Base):
@@ -104,6 +105,7 @@ class Meal(Base):
     calories: Mapped[float | None] = mapped_column(Float)
     analysis_enc: Mapped[str] = mapped_column(Text)
     image_enc: Mapped[str | None] = mapped_column(Text)
+    # source: photo | text | food_db | demo
 
 
 class DailyLog(Base):
@@ -136,3 +138,33 @@ class CheckIn(Base):
     status: Mapped[str] = mapped_column(String(16), default="pending")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+class PushSubscription(Base):
+    """One browser/device that accepted Web Push notifications."""
+
+    __tablename__ = "push_subscriptions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    endpoint: Mapped[str] = mapped_column(String(1000), unique=True)
+    p256dh: Mapped[str] = mapped_column(String(255))
+    auth: Mapped[str] = mapped_column(String(255))
+    user_agent: Mapped[str | None] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class ReminderSetting(Base):
+    """Per-user reminder schedule. `slots` is a JSON list of {kind, time, enabled}."""
+
+    __tablename__ = "reminder_settings"
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    tz_offset_minutes: Mapped[int] = mapped_column(Integer, default=330)
+    slots: Mapped[str] = mapped_column(Text, default="[]")
+    # JSON {slot_key: "YYYY-MM-DD"} so each slot fires at most once a day
+    sent: Mapped[str] = mapped_column(Text, default="{}")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)

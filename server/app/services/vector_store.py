@@ -1,6 +1,5 @@
 """Offline-friendly hashing embeddings + FAISS (or numpy) top-k search."""
 import json
-import math
 import re
 from hashlib import sha256
 
@@ -70,6 +69,8 @@ class VectorStore:
         if not rows:
             return []
         q = np.array(embed(query), dtype=np.float32)
+        if not np.any(q):
+            return []
         mat = np.array([json.loads(r.embedding) for r in rows], dtype=np.float32)
         scores = mat @ q  # already L2-normalised
         try:
@@ -80,4 +81,4 @@ class VectorStore:
             top = [rows[i] for i in idxs[0] if 0 <= i < len(rows)]
         except Exception:
             top = [rows[i] for i in np.argsort(-scores)[:top_k]]
-        return [crypto.decrypt(r.text_enc) or "" for r in top]
+        return [crypto.decrypt(r.text_enc) or "" for r in top][:top_k]

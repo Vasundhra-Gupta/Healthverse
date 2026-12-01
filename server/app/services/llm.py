@@ -1,4 +1,6 @@
 """Provider-agnostic LLM wrapper around OpenAI's client."""
+import json
+import logging
 import re
 import time
 
@@ -8,6 +10,7 @@ from ..config import get_settings
 from ..errors import DomainError, LLMUnavailable
 
 settings = get_settings()
+logger = logging.getLogger("healthverse.llm")
 
 BASE_SYSTEM = (
     "You are HealthVerse, a warm, careful, educational health coach. "
@@ -28,10 +31,13 @@ class LLMService:
         self._client = OpenAI(
             base_url=settings.llm_base_url,
             api_key=settings.llm_api_key or "ollama",
+            timeout=settings.llm_timeout_seconds,
+            max_retries=0,  # we retry ourselves below
         )
 
     # ─── internal ─────────────────────────────────────────
-    def _complete(self, messages, max_tokens: int, vision: bool = False) -> str:
+    def _complete(self, messages, max_tokens: int, vision: bool = False,
+                  fast: bool = False) -> str:
         models = (
             [settings.effective_vision_model, settings.llm_fallback_model]
             if vision
@@ -47,7 +53,8 @@ class LLMService:
         last_err: Exception | None = None
         rate_limited = False
         for model in ordered:
-            for attempt, sleep_s in enumerate([0] + RETRY_SLEEPS):
+            sleeps = [0] if fast else [0] + RETRY_SLEEPS
+            for sleep_s in sleeps:
                 if sleep_s:
                     time.sleep(sleep_s)
                 try:
@@ -57,7 +64,12 @@ class LLMService:
                         max_tokens=max_tokens,
                         temperature=0.4,
                     )
+                    if not resp.choices:
+                        raise LLMUnavailable("The AI returned an empty answer.")
                     return resp.choices[0].message.content or ""
+                except LLMUnavailable as e:
+                    last_err = e
+                    break
                 except Exception as e:  # noqa: BLE001
                     last_err = e
                     status = getattr(e, "status_code", None) or getattr(e, "status", None)
@@ -65,7 +77,9 @@ class LLMService:
                         rate_limited = rate_limited or status == 429
                         continue
                     break  # non-retryable for this model
-        msg = "AI is busy, try again in a minute." if rate_limited else f"AI unavailable: {last_err}"
+        logger.warning("LLM call failed: %s", last_err)
+        msg = ("AI is busy, try again in a minute." if rate_limited
+               else "The AI is unavailable right now. Try again in a minute.")
         raise LLMUnavailable(msg)
 
     @staticmethod
@@ -91,7 +105,9 @@ class LLMService:
     # ─── public ───────────────────────────────────────────
     def ask(self, prompt: str, *, history: list[dict] | None = None,
             system: str | None = None, images: list[dict] | None = None,
-            max_tokens: int = 3000) -> str:
+            max_tokens: int = 3000, raise_on_error: bool = False) -> str:
+        """Plain-text answer. On failure returns an "[AI unavailable] ..." string,
+        or raises LLMUnavailable when raise_on_error=True."""
         msgs: list[dict] = [{"role": "system", "content": system or BASE_SYSTEM}]
         if history:
             msgs.extend(history)
@@ -104,12 +120,13 @@ class LLMService:
         try:
             return self._complete(msgs, max_tokens, vision=bool(images))
         except LLMUnavailable:
+            if raise_on_error:
+                raise
             return "[AI unavailable] The AI is busy right now. Please try again in a minute."
 
     def ask_json(self, prompt: str, *, system: str | None = None,
-                 images: list[dict] | None = None, max_tokens: int = 2500) -> dict:
-        import json
-
+                 images: list[dict] | None = None, max_tokens: int = 2500,
+                 fast: bool = False) -> dict:
         sys_msg = (
             (system or BASE_SYSTEM)
             + " Return ONE valid JSON object only. No prose, no code fences."
@@ -123,13 +140,16 @@ class LLMService:
             {"role": "system", "content": sys_msg},
             {"role": "user", "content": content},
         ]
-        text = self._complete(msgs, max_tokens, vision=bool(images))
+        text = self._complete(msgs, max_tokens, vision=bool(images), fast=fast)
         cleaned = self._strip_code_fences(text)
         cleaned = self._extract_json(cleaned)
         try:
-            return json.loads(cleaned)
+            data = json.loads(cleaned)
         except json.JSONDecodeError as e:
             raise DomainError(f"The AI returned an unreadable answer. ({e})", 502)
+        if not isinstance(data, dict):
+            raise DomainError("The AI returned an unreadable answer. Try again.", 502)
+        return data
 
 
 llm = LLMService()

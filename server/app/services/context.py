@@ -1,11 +1,9 @@
 """Build a compact user-context blob for every LLM call."""
-from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
-from ..models import ChatMessage, DailyLog, Meal, User
-from ..security import crypto
+from ..models import DailyLog, Meal, User
 from ..timeutil import local_date_str
-from .profile import calorie_target, goal_phrase, profile_dict
+from .profile import goal_phrase, profile_dict
 from .trends import trends_summary
 from .vector_store import VectorStore
 

@@ -8,15 +8,16 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..database import get_db
-from ..deps import current_user
+from ..deps import current_user, get_offset
 from ..errors import DomainError
 from ..models import (
     CheckIn, Chunk, DailyLog, Document, Meal, Metric, User,
 )
 from ..security import crypto
 from ..services.meal_scoring import score_meal
+from ..services.meal_vision import _fallback_coach
 from ..services.profile import calorie_target
-from ..timeutil import local_date_str, utc_now
+from ..timeutil import local_date
 
 router = APIRouter(tags=["demo"])
 settings = get_settings()
@@ -37,13 +38,18 @@ DISHES = [
     {"name": "Chole + rice", "calories": 560, "protein_g": 19, "carbs_g": 82,
      "fat_g": 14, "sat_fat_g": 3, "fiber_g": 12, "sugar_g": 6, "sodium_mg": 640,
      "tags": ["vegetables", "whole_grain"], "score_bias": 6},
+    {"name": "Oats + banana + milk", "calories": 340, "protein_g": 15, "carbs_g": 52,
+     "fat_g": 7, "sat_fat_g": 2, "fiber_g": 8, "sugar_g": 12, "sodium_mg": 120,
+     "tags": ["whole_grain"], "score_bias": 14},
+    # ── less healthy (picked less often as weeks go by) ──
     {"name": "Fried snacks + cola", "calories": 620, "protein_g": 6, "carbs_g": 88,
      "fat_g": 28, "sat_fat_g": 10, "fiber_g": 2, "sugar_g": 40, "sodium_mg": 950,
      "tags": ["fried", "sugary_drink", "ultra_processed"], "score_bias": -35},
-    {"name": "Oats + banana + milk", "calories": 340, "protein_g": 15, "carbs_g": 52,
-     "fat_g": 7, "sat_fat_g": 2, "fiber_g": 8, "sugar_g": 12, "sodium_mg": 120,
-     "tags": ["whole_grain", "vegetables"], "score_bias": 14},
+    {"name": "Samosa + sweet chai", "calories": 380, "protein_g": 6, "carbs_g": 42,
+     "fat_g": 19, "sat_fat_g": 5.5, "fiber_g": 2.5, "sugar_g": 12, "sodium_mg": 460,
+     "tags": ["fried"], "score_bias": -20},
 ]
+HEALTHY, UNHEALTHY = DISHES[:6], DISHES[6:]
 
 LAB_REPORTS = [
     (75, {"ldl": 168, "glucose": 118, "hdl": 38, "triglycerides": 210, "vitamin d": 17}),
@@ -64,7 +70,8 @@ def _require_enabled():
 
 
 @router.post("/demo/seed")
-def seed(user: User = Depends(current_user), db: Session = Depends(get_db)):
+def seed(user: User = Depends(current_user), db: Session = Depends(get_db),
+         offset: int = Depends(get_offset)):
     _require_enabled()
     meal_count = db.query(Meal).filter(Meal.user_id == user.id).count()
     if meal_count > 5:
@@ -87,8 +94,12 @@ def seed(user: User = Depends(current_user), db: Session = Depends(get_db)):
         rd = datetime.now(timezone.utc) - timedelta(days=days_ago)
         doc = Document(
             user_id=user.id,
-            filename=f"lab_{days_ago}d.pdf",
+            filename=f"demo_lab_{days_ago}d.pdf",
             text_enc=crypto.encrypt("demo"),
+            summary_enc=crypto.encrypt(
+                "## Overview\nSample report loaded by demo mode.\n\n"
+                "_This is educational information, not medical advice._"
+            ),
             report_date=rd,
         )
         db.add(doc)
@@ -102,8 +113,11 @@ def seed(user: User = Depends(current_user), db: Session = Depends(get_db)):
             ))
     db.commit()
 
-    # 45 days of meals + logs
-    today = datetime.utcnow().date()
+    # 45 days of meals + logs (in the user's local calendar)
+    today = local_date(offset)
+    existing_logs = {
+        r.date for r in db.query(DailyLog.date).filter(DailyLog.user_id == user.id).all()
+    }
     for d in range(45, -1, -1):
         day = today - timedelta(days=d)
         ldate = day.strftime("%Y-%m-%d")
@@ -113,9 +127,9 @@ def seed(user: User = Depends(current_user), db: Session = Depends(get_db)):
         for slot in range(meals_today):
             unhealthy_weight = max(0.05, 0.4 - (45 - d) * 0.008)
             dish = (
-                rng.choice(DISHES[-2:])
+                rng.choice(UNHEALTHY)
                 if rng.random() < unhealthy_weight
-                else rng.choice(DISHES[:5])
+                else rng.choice(HEALTHY)
             )
             totals = {k: dish[k] for k in
                       ["calories", "protein_g", "carbs_g", "fat_g", "sat_fat_g",
@@ -126,21 +140,27 @@ def seed(user: User = Depends(current_user), db: Session = Depends(get_db)):
                 calorie_target=target, flags=[], allergies=None,
                 item_names=[dish["name"]], allergens_detected=[],
             )
+            hour = [8, 13, 20][slot]
+            created = (datetime.combine(day, datetime.min.time(), tzinfo=timezone.utc)
+                       + timedelta(hours=hour, minutes=-offset))
+            if created > datetime.now(timezone.utc):
+                continue  # don't invent meals later today
             db.add(Meal(
-                user_id=user.id, meal_type=mtype, source="text",
+                user_id=user.id, meal_type=mtype, source="demo",
                 description=dish["name"], local_date=ldate,
-                created_at=datetime.combine(day, datetime.min.time(), tzinfo=timezone.utc),
+                created_at=created,
                 score=scored["score"], calories=dish["calories"],
                 analysis_enc=crypto.encrypt(json.dumps({
-                    "name": dish["name"], "items": [],
+                    "name": dish["name"], "confidence": "high", "notes": "Demo data",
+                    "items": [{"name": dish["name"], "portion": "1 serving", **totals}],
                     "totals": totals, "tags": dish["tags"],
                     "grade": scored["grade"], "reasons": scored["reasons"],
-                    "warnings": [], "coach": {"headline": "", "summary": "",
-                                              "swaps": [], "tip": ""},
+                    "warnings": [],
+                    "coach": _fallback_coach(scored["score"], scored["grade"], scored["reasons"]),
                 })),
                 image_enc=None,
             ))
-        if rng.random() < 0.85:
+        if ldate not in existing_logs and rng.random() < 0.85:
             improvement = (45 - d) / 45
             db.add(DailyLog(
                 user_id=user.id, date=ldate,
@@ -161,6 +181,8 @@ def seed(user: User = Depends(current_user), db: Session = Depends(get_db)):
 
 @router.delete("/demo/reset")
 def reset(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Clears meals, daily logs, check-ins and reports (keeps the account,
+    profile and chat). The UI asks for confirmation first."""
     _require_enabled()
     db.query(Meal).filter(Meal.user_id == user.id).delete()
     db.query(DailyLog).filter(DailyLog.user_id == user.id).delete()
@@ -170,3 +192,8 @@ def reset(user: User = Depends(current_user), db: Session = Depends(get_db)):
     db.query(Document).filter(Document.user_id == user.id).delete()
     db.commit()
     return {"ok": True}
+
+
+@router.get("/demo/status")
+def status(_: User = Depends(current_user)):
+    return {"enabled": settings.enable_demo_seed}

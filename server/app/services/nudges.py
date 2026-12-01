@@ -1,18 +1,22 @@
-"""Rule-based nudges, sorted by priority."""
+"""Rule-based nudges, sorted by priority. Also used as the in-app notification feed."""
+from datetime import timedelta
+
 from sqlalchemy.orm import Session
 
-from ..models import Document, Meal, User
-from ..timeutil import local_date_str, local_now
+from ..models import DailyLog, Document, Meal, User
+from ..timeutil import as_utc, local_date_str, local_now, utc_now
 from .progress import summary as progress_summary
 
 
-def build(db: Session, user: User, offset: int) -> list[dict]:
+def build(db: Session, user: User, offset: int, *, prog: dict | None = None,
+          today: dict | None = None) -> list[dict]:
     now = local_now(offset)
     ldate = local_date_str(offset)
     items: list[dict] = []
 
-    from .checkins import ensure_today
-    today = ensure_today(db, user, offset)
+    if today is None:
+        from .checkins import ensure_today
+        today = ensure_today(db, user, offset)
     if today["pending"]:
         items.append({
             "id": "checkin_pending", "type": "checkin", "priority": 1,
@@ -34,7 +38,25 @@ def build(db: Session, user: User, offset: int) -> list[dict]:
             "cta": {"label": "Log a meal", "route": "/meals/new"},
         })
 
-    prog = progress_summary(db, user, offset)
+    if user.age is None or user.height_cm is None or user.weight_kg is None:
+        items.append({
+            "id": "profile_incomplete", "type": "profile", "priority": 3,
+            "title": "Finish your profile",
+            "message": "Age, height and weight make your calorie target accurate.",
+            "cta": {"label": "Update profile", "route": "/profile"},
+        })
+
+    log = db.query(DailyLog).filter(DailyLog.user_id == user.id, DailyLog.date == ldate).first()
+    if now.hour >= 15 and (log is None or (log.water_glasses or 0) < 4):
+        items.append({
+            "id": "hydrate", "type": "water", "priority": 4,
+            "title": "Water check 💧",
+            "message": "Aim for 6–8 glasses across the day. Have one now?",
+            "cta": {"label": "Log water", "route": "/checkins"},
+        })
+
+    if prog is None:
+        prog = progress_summary(db, user, offset)
     if prog["streak"]["at_risk"] and now.hour >= 18:
         items.append({
             "id": "streak_risk", "type": "streak", "priority": 1,
@@ -56,8 +78,7 @@ def build(db: Session, user: User, offset: int) -> list[dict]:
         .order_by(Document.report_date.desc())
         .first()
     )
-    from datetime import timedelta
-    if last_doc is None or (now.replace(tzinfo=None) - last_doc.report_date.replace(tzinfo=None)) > timedelta(days=90):
+    if last_doc is None or utc_now() - as_utc(last_doc.report_date) > timedelta(days=90):
         items.append({
             "id": "new_report", "type": "report", "priority": 4,
             "title": "Refresh your lab picture",

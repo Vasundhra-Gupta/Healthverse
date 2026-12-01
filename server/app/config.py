@@ -19,10 +19,22 @@ class Settings(BaseSettings):
     llm_model: str = "gemini-2.5-flash"
     llm_fallback_model: str = "gemini-2.5-flash-lite"
     llm_vision_model: str = ""
+    llm_timeout_seconds: int = 60
 
     default_tz_offset_minutes: int = 330
     max_image_mb: int = 8
+    max_report_mb: int = 10
     enable_demo_seed: bool = False
+
+    # ─── Web Push (meal / check-in reminders) ─────────────────
+    # Generate with:  python -m scripts.generate_vapid_keys
+    vapid_public_key: str = ""
+    vapid_private_key: str = ""
+    vapid_subject: str = "mailto:admin@healthverse.app"
+    # Secret for POST /api/internal/send-reminders (call it every 15 min from a cron)
+    cron_secret: str = ""
+    # Where notification clicks should open (your deployed frontend)
+    app_url: str = "http://localhost:5173"
 
     emergency_text: str = (
         "Call your local emergency number now (112 in India). "
@@ -40,6 +52,14 @@ class Settings(BaseSettings):
     @property
     def effective_vision_model(self) -> str:
         return self.llm_vision_model or self.llm_model
+
+    @property
+    def push_configured(self) -> bool:
+        return bool(self.vapid_public_key and self.vapid_private_key)
+
+    @property
+    def is_sqlite(self) -> bool:
+        return self.database_url.startswith("sqlite")
 
 
 @lru_cache

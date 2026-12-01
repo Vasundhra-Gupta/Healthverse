@@ -13,6 +13,7 @@ router = APIRouter(tags=["insights"])
 
 @router.get("/insights/trends")
 def get_trends(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Per-metric lab trends."""
     return trends.trends(db, user.id)
 
 
@@ -26,6 +27,6 @@ def plan(user: User = Depends(current_user), db: Session = Depends(get_db),
         "breakfast / lunch / dinner / snack ideas per day, matched to the user's "
         "goal, allergies and calorie target. Keep it under 400 words.\n\n" + ctx
     )
-    text = llm.ask(prompt)
+    text = llm.ask(prompt, raise_on_error=True)  # 503 -> client shows "try again"
     text, _ = guardrails.apply(text)
     return {"plan": text}
