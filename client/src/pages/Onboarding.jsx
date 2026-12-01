@@ -17,6 +17,24 @@ import {
 import { useUpdateProfile } from '../hooks/useAuth.js'
 import { useToast } from '../components/ui/ToastProvider.jsx'
 import { friendlyError } from '../api/client.js'
+import { Logo } from '../components/Logo.jsx'
+import { TextField, NumField, SelectField } from '../components/ui/Field.jsx'
+
+const LIMITS = {
+  age: [12, 100, 'Age'],
+  height_cm: [100, 230, 'Height'],
+  weight_kg: [30, 250, 'Weight'],
+}
+
+function validate(form) {
+  for (const [k, [lo, hi, label]] of Object.entries(LIMITS)) {
+    if (form[k] === '' || form[k] == null) continue
+    const n = Number(form[k])
+    if (!Number.isFinite(n) || n < lo || n > hi)
+      return `${label} should be between ${lo} and ${hi}.`
+  }
+  return null
+}
 
 const GOALS = [
   { value: 'lose_weight', label: 'Lose weight', emoji: '⚖️' },
@@ -62,10 +80,12 @@ export default function Onboarding() {
   })
 
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }))
+  const stepError = useMemo(() => (step === 1 ? validate(form) : null), [step, form])
   const canNext = useMemo(() => {
     if (step === 0) return !!form.goal_type
+    if (step === 1) return !stepError
     return true
-  }, [step, form.goal_type])
+  }, [step, form.goal_type, stepError])
 
   const submit = async () => {
     try {
@@ -76,10 +96,10 @@ export default function Onboarding() {
         height_cm: form.height_cm ? Number(form.height_cm) : undefined,
         weight_kg: form.weight_kg ? Number(form.weight_kg) : undefined,
         activity_level: form.activity_level || undefined,
-        allergies: form.allergies || undefined,
-        conditions: form.conditions || undefined,
-        preferences: form.preferences || undefined,
-        goals: form.goals || undefined,
+        allergies: form.allergies.trim() || undefined,
+        conditions: form.conditions.trim() || undefined,
+        preferences: form.preferences.trim() || undefined,
+        goals: form.goals.trim() || undefined,
       }
       const res = await update.mutateAsync(payload)
       // res may be profile or {profile, calorie_target, bmi, calorie_target_is_estimate}
@@ -91,7 +111,6 @@ export default function Onboarding() {
           profile?.calorie_target_is_estimate,
         bmi: res?.bmi ?? profile?.bmi,
       })
-      localStorage.setItem('hv_onboarded', 'true')
     } catch (e) {
       toast.error(friendlyError(e))
     }
@@ -113,24 +132,24 @@ export default function Onboarding() {
     )
 
   return (
-    <div className="min-h-dvh bg-gradient-to-br from-mint to-teal-50 dark:from-[#071A2F] dark:to-[#0B1F38] flex flex-col">
+    <div className="min-h-dvh flex flex-col">
       <header className="px-5 pt-6 pb-3 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-teal to-teal-600 grid place-items-center text-white font-extrabold">
-            H
-          </div>
-          <span className="font-extrabold text-navy dark:text-white">
-            HealthVerse
-          </span>
-        </div>
+        <Logo size={34} />
         <button
-          className="text-sm text-navy/60 dark:text-slate-400"
-          onClick={() => {
-            localStorage.setItem('hv_onboarded', 'true')
-            nav('/')
+          className="btn-ghost btn-sm text-navy/60 dark:text-slate-400"
+          onClick={async () => {
+            // Save the goal if one was picked, so we don't ask again
+            if (form.goal_type) {
+              try {
+                await update.mutateAsync({ goal_type: form.goal_type })
+              } catch {
+                /* skip anyway */
+              }
+            }
+            nav('/', { replace: true })
           }}
         >
-          Skip
+          Skip for now
         </button>
       </header>
 
@@ -144,12 +163,12 @@ export default function Onboarding() {
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: -24 }}
             transition={{ duration: 0.22 }}
-            className="card p-6"
+            className="card p-6 sm:p-7"
           >
             {step === 0 && (
               <StepGoal value={form.goal_type} onChange={set('goal_type')} />
             )}
-            {step === 1 && <StepAbout form={form} set={set} />}
+            {step === 1 && <StepAbout form={form} set={set} error={stepError} />}
             {step === 2 && <StepActivity form={form} set={set} />}
             {step === 3 && <StepDetails form={form} set={set} />}
           </motion.div>
@@ -219,7 +238,7 @@ function StepGoal({ value, onChange }) {
   )
 }
 
-function StepAbout({ form, set }) {
+function StepAbout({ form, set, error }) {
   return (
     <div className="space-y-4">
       <Header
@@ -228,37 +247,12 @@ function StepAbout({ form, set }) {
         sub="Helps us estimate your calorie needs. All optional."
       />
       <div className="grid grid-cols-2 gap-3">
-        <NumField
-          label="Age"
-          value={form.age}
-          onChange={set('age')}
-          min={12}
-          max={100}
-          unit="yrs"
-        />
-        <NumField
-          label="Height"
-          value={form.height_cm}
-          onChange={set('height_cm')}
-          min={100}
-          max={230}
-          unit="cm"
-        />
-        <NumField
-          label="Weight"
-          value={form.weight_kg}
-          onChange={set('weight_kg')}
-          min={30}
-          max={250}
-          unit="kg"
-        />
-        <SelectField
-          label="Sex"
-          value={form.sex}
-          onChange={set('sex')}
-          options={SEX}
-        />
+        <NumField label="Age" value={form.age} onChange={set('age')} min={12} max={100} unit="yrs" />
+        <SelectField label="Sex" value={form.sex} onChange={set('sex')} options={SEX} />
+        <NumField label="Height" value={form.height_cm} onChange={set('height_cm')} min={100} max={230} unit="cm" />
+        <NumField label="Weight" value={form.weight_kg} onChange={set('weight_kg')} min={30} max={250} unit="kg" />
       </div>
+      {error && <p className="text-xs font-semibold text-danger">{error}</p>}
     </div>
   )
 }
@@ -316,32 +310,12 @@ function StepDetails({ form, set }) {
       <Header
         icon={<Utensils className="w-5 h-5" />}
         title="Anything we should know?"
-        sub="Allergies, conditions, foods you love or avoid. Free text, comma-separated."
+        sub="Allergies are checked against every meal you log. Comma-separated."
       />
-      <TextField
-        label="Allergies"
-        placeholder="peanuts, shellfish"
-        value={form.allergies}
-        onChange={set('allergies')}
-      />
-      <TextField
-        label="Conditions"
-        placeholder="high LDL, thyroid"
-        value={form.conditions}
-        onChange={set('conditions')}
-      />
-      <TextField
-        label="Diet preferences"
-        placeholder="vegetarian, low-carb"
-        value={form.preferences}
-        onChange={set('preferences')}
-      />
-      <TextField
-        label="Anything else?"
-        placeholder="I want to build stamina for a marathon"
-        value={form.goals}
-        onChange={set('goals')}
-      />
+      <TextField label="Allergies" placeholder="peanuts, milk, gluten" value={form.allergies} onChange={set('allergies')} />
+      <TextField label="Conditions" placeholder="high LDL, thyroid" value={form.conditions} onChange={set('conditions')} />
+      <TextField label="Diet preferences" placeholder="vegetarian, low-carb" value={form.preferences} onChange={set('preferences')} />
+      <TextField label="Anything else?" placeholder="I want to build stamina for a marathon" value={form.goals} onChange={set('goals')} />
     </div>
   )
 }
@@ -362,66 +336,6 @@ function Header({ icon, title, sub }) {
   )
 }
 
-function NumField({ label, value, onChange, min, max, unit }) {
-  return (
-    <label className="block">
-      <span className="text-xs font-semibold text-navy/70 dark:text-slate-300">
-        {label}
-      </span>
-      <div className="mt-1 flex items-center gap-1 rounded-xl border border-black/[.06] dark:border-white/[.08] bg-white dark:bg-white/[.04] px-3 min-h-[44px] focus-within:ring-2 focus-within:ring-teal/40">
-        <input
-          type="number"
-          inputMode="numeric"
-          min={min}
-          max={max}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          className="flex-1 bg-transparent outline-none text-sm py-2 w-full"
-        />
-        <span className="text-xs text-navy/50">{unit}</span>
-      </div>
-    </label>
-  )
-}
-
-function SelectField({ label, value, onChange, options }) {
-  return (
-    <label className="block">
-      <span className="text-xs font-semibold text-navy/70 dark:text-slate-300">
-        {label}
-      </span>
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="mt-1 w-full rounded-xl border border-black/[.06] dark:border-white/[.08] bg-white dark:bg-white/[.04] px-3 min-h-[44px] text-sm outline-none focus:ring-2 focus:ring-teal/40"
-      >
-        <option value="">—</option>
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
-    </label>
-  )
-}
-
-function TextField({ label, placeholder, value, onChange }) {
-  return (
-    <label className="block">
-      <span className="text-xs font-semibold text-navy/70 dark:text-slate-300">
-        {label}
-      </span>
-      <input
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        className="mt-1 w-full rounded-xl border border-black/[.06] dark:border-white/[.08] bg-white dark:bg-white/[.04] px-3 min-h-[44px] text-sm outline-none focus:ring-2 focus:ring-teal/40"
-      />
-    </label>
-  )
-}
-
 function ProgressDots({ step, total }) {
   return (
     <div className="flex justify-center gap-2 py-4">
@@ -430,7 +344,7 @@ function ProgressDots({ step, total }) {
           key={i}
           animate={{
             width: i === step ? 24 : 8,
-            backgroundColor: i <= step ? '#13A89E' : 'rgba(0,0,0,.12)',
+            backgroundColor: i <= step ? '#13A89E' : 'rgba(127,140,160,.3)',
           }}
           transition={{ type: 'spring', stiffness: 320, damping: 24 }}
           className="h-2 rounded-full"
@@ -445,7 +359,7 @@ function ProgressDots({ step, total }) {
 function PlanReveal({ plan, form, onEnter }) {
   const { calorie_target, bmi, calorie_target_is_estimate } = plan
   return (
-    <div className="min-h-dvh bg-gradient-to-br from-teal to-teal-700 flex items-center justify-center p-6 text-white">
+    <div className="min-h-dvh hero-gradient flex items-center justify-center p-6 text-white">
       <motion.div
         initial={{ opacity: 0, scale: 0.96, y: 16 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -455,9 +369,9 @@ function PlanReveal({ plan, form, onEnter }) {
           initial={{ scale: 0 }}
           animate={{ scale: 1 }}
           transition={{ delay: 0.1, type: 'spring', stiffness: 260 }}
-          className="w-16 h-16 rounded-3xl bg-white/20 mx-auto grid place-items-center"
+          className="w-20 h-20 rounded-3xl bg-white/15 mx-auto grid place-items-center"
         >
-          <Sparkles className="w-8 h-8" />
+          <Sparkles className="w-9 h-9" />
         </motion.div>
         <div>
           <h1 className="text-3xl font-extrabold">Your daily plan</h1>
@@ -484,13 +398,13 @@ function PlanReveal({ plan, form, onEnter }) {
 
         {form.goal_type && (
           <div className="inline-flex items-center gap-2 bg-white/15 rounded-full px-3 py-1.5 text-xs font-semibold">
-            🎯 Focus: {form.goal_type.replace(/_/g, ' ')}
+            🎯 Focus: {GOALS.find((g) => g.value === form.goal_type)?.label}
           </div>
         )}
 
         <button
           onClick={onEnter}
-          className="btn bg-white text-teal-700 w-full font-bold"
+          className="btn bg-white text-teal-700 w-full !min-h-[50px] hover:bg-white/90"
         >
           Enter HealthVerse <ArrowRight className="w-4 h-4" />
         </button>

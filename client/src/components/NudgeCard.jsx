@@ -8,10 +8,10 @@ export function NudgeCard({ nudge }) {
   return (
     <motion.div
       whileHover={{ y: -2 }}
-      className="relative overflow-hidden rounded-2xl p-5 bg-gradient-to-br from-teal to-teal-600 text-white shadow-lift"
+      className="relative overflow-hidden rounded-[1.25rem] p-5 hero-gradient text-white shadow-lift h-full"
     >
       <Sparkles className="absolute -top-3 -right-3 w-20 h-20 opacity-20" />
-      <div className="text-xs font-semibold uppercase tracking-wide opacity-80">
+      <div className="text-[11px] font-extrabold uppercase tracking-wider opacity-85">
         A nudge from your coach
       </div>
       <h3 className="text-lg font-extrabold mt-1">{nudge.title}</h3>
@@ -19,7 +19,7 @@ export function NudgeCard({ nudge }) {
       {nudge.cta && (
         <button
           onClick={() => nav(nudge.cta.route)}
-          className="mt-3 inline-flex items-center gap-1 rounded-xl bg-white/15 hover:bg-white/25 px-3 py-2 text-sm font-semibold"
+          className="mt-3 inline-flex items-center gap-1 rounded-xl bg-white text-teal-700 hover:bg-white/90 px-3.5 py-2 text-sm font-bold shadow-soft"
         >
           {nudge.cta.label} <ArrowRight className="w-4 h-4" />
         </button>

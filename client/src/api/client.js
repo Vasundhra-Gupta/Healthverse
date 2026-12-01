@@ -1,4 +1,7 @@
-const BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+const BASE = (import.meta.env.VITE_API_URL || 'http://localhost:8000').replace(
+  /\/+$/,
+  '',
+)
 
 export class ApiError extends Error {
   constructor(status, detail, raw) {
@@ -14,37 +17,51 @@ export function tzOffset() {
 }
 
 export function getToken() {
-  return localStorage.getItem('hv_token')
+  try {
+    return localStorage.getItem('hv_token')
+  } catch {
+    return null
+  }
 }
 export function setToken(t) {
-  if (t) localStorage.setItem('hv_token', t)
-  else localStorage.removeItem('hv_token')
+  try {
+    if (t) localStorage.setItem('hv_token', t)
+    else localStorage.removeItem('hv_token')
+  } catch {
+    /* private mode */
+  }
 }
 
 function normaliseDetail(detail) {
-  if (!detail) return 'Something went wrong'
+  if (!detail) return null
   if (typeof detail === 'string') return detail
   if (Array.isArray(detail)) {
     // 422 validation errors
     return detail
-      .map((e) => `${(e.loc || []).slice(-1)[0] || 'field'}: ${e.msg}`)
+      .map((e) => {
+        const field = (e.loc || []).slice(-1)[0] || 'field'
+        const msg = String(e.msg || '').replace(/^Value error, /, '')
+        return `${String(field).replace(/_/g, ' ')}: ${msg}`
+      })
       .join(', ')
   }
   return String(detail)
 }
 
-function handleUnauthorized() {
+function handleSessionExpired() {
   setToken(null)
-  if (location.pathname !== '/login') location.assign('/login')
+  const here = location.pathname
+  if (here !== '/login' && here !== '/register')
+    location.assign(`/login?next=${encodeURIComponent(here)}`)
 }
 
 /**
  * Core request helper. Returns parsed JSON or throws ApiError.
  * @param {string} path - e.g. "/api/coach/dashboard" (leading slash)
- * @param {RequestInit & { json?: any, body?: any }} opts
+ * @param {RequestInit & { json?: any, body?: any, timeout?: number }} opts
  */
 export async function request(path, opts = {}) {
-  const { json, headers: extraHeaders, ...rest } = opts
+  const { json, headers: extraHeaders, timeout = 90_000, ...rest } = opts
   const headers = new Headers(extraHeaders || {})
   headers.set('X-TZ-Offset', String(tzOffset()))
 
@@ -57,20 +74,34 @@ export async function request(path, opts = {}) {
     body = JSON.stringify(json)
   }
 
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), timeout)
   let res
   try {
-    res = await fetch(`${BASE}${path}`, { ...rest, headers, body })
+    res = await fetch(`${BASE}${path}`, {
+      ...rest,
+      headers,
+      body,
+      signal: rest.signal || ctrl.signal,
+    })
   } catch (e) {
+    const aborted = e?.name === 'AbortError'
     throw new ApiError(
       0,
-      'Network error. Check your connection and try again.',
+      aborted
+        ? 'This is taking too long. Check your connection and try again.'
+        : 'Network error. Check your connection and try again.',
       e,
     )
+  } finally {
+    clearTimeout(timer)
   }
 
-  if (res.status === 401) {
-    handleUnauthorized()
-    throw new ApiError(401, 'Please sign in again.')
+  if (res.status === 401 && token) {
+    // Only an expired/invalid session should log you out — a wrong password
+    // on the login form is a normal 401 and must show its own message.
+    handleSessionExpired()
+    throw new ApiError(401, 'Your session expired. Please sign in again.')
   }
 
   if (!res.ok) {
@@ -102,11 +133,14 @@ export const api = {
 /** Friendly copy for error toasts. */
 export function friendlyError(err) {
   if (!err) return 'Something went wrong.'
-  if (err.status === 503) return 'The server is busy, try again in a minute.'
+  if (err.status === 0) return err.detail || 'Network error. Try again.'
+  if (err.status === 503)
+    return err.detail || 'The server is busy, try again in a minute.'
   if (err.status === 413) return 'That file is too large.'
+  if (err.status === 429)
+    return err.detail || 'Too many attempts. Wait a minute and try again.'
   if (err.status === 422)
     return err.detail || "I couldn't understand that — try again."
-  if (err.status === 0) return 'Something went wrong.'
   return err.detail || err.message || 'Something went wrong.'
 }
 

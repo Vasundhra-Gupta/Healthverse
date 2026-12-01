@@ -1,11 +1,10 @@
 // src/pages/MealDetail.jsx
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams, Link } from 'react-router-dom'
-import { motion, AnimatePresence } from 'framer-motion'
+import { motion } from 'framer-motion'
 import {
   ArrowLeft,
   Trash2,
-  Loader2,
   Utensils,
   AlertTriangle,
   ArrowRight,
@@ -13,6 +12,9 @@ import {
   TrendingUp,
   RefreshCw,
   ChevronDown,
+  Database,
+  Camera,
+  Keyboard,
 } from 'lucide-react'
 import { useMeal, useDeleteMeal } from '../hooks/useMeals.js'
 import { ScoreRing } from '../components/ScoreRing.jsx'
@@ -22,24 +24,37 @@ import { Markdown } from '../components/Markdown.jsx'
 import { SkeletonCard } from '../components/ui/Skeleton.jsx'
 import { EmptyState } from '../components/ui/EmptyState.jsx'
 import { SpeakButton } from '../components/ui/VoiceButton.jsx'
-import { getMealImageObjectUrl } from '../api/client.js'
-// import { gradeColor, scoreColor } from '../lib/colors.js'
-import { fmt } from '../lib/format.js'
+import { ConfirmDialog } from '../components/ui/Modal.jsx'
+import { useToast } from '../components/ui/ToastProvider.jsx'
+import { getMealImageObjectUrl, friendlyError } from '../api/client.js'
+import { gradeColor } from '../lib/colors.js'
+import { fmt, dayLabel, shortTime } from '../lib/format.js'
+
+const SOURCE = {
+  photo: { icon: Camera, label: 'From your photo' },
+  text: { icon: Keyboard, label: 'From your description' },
+  food_db: { icon: Database, label: 'From the food database' },
+  demo: { icon: Sparkles, label: 'Demo data' },
+}
 
 export default function MealDetail() {
   const { id } = useParams()
   const nav = useNavigate()
   const { data: meal, isLoading, isError, error, refetch } = useMeal(id)
   const del = useDeleteMeal()
+  const toast = useToast()
 
   const [img, setImg] = useState(null)
   const [confirmDel, setConfirmDel] = useState(false)
 
   useEffect(() => {
-    if (meal?.has_image) {
-      getMealImageObjectUrl(meal.id)
-        .then(setImg)
-        .catch(() => setImg(null))
+    if (!meal?.has_image) return
+    let alive = true
+    getMealImageObjectUrl(meal.id)
+      .then((u) => alive && setImg(u))
+      .catch(() => alive && setImg(null))
+    return () => {
+      alive = false
     }
   }, [meal?.id, meal?.has_image])
 
@@ -49,11 +64,18 @@ export default function MealDetail() {
   const coach = meal?.coach || {}
   const day = meal?.day || {}
   const lowConfidence =
-    typeof meal?.confidence === 'number' && meal.confidence < 0.55
+    meal?.confidence === 'low' ||
+    (typeof meal?.confidence === 'number' && meal.confidence < 0.55)
+  const source = SOURCE[meal?.source]
 
   const handleDelete = async () => {
-    await del.mutateAsync(id)
-    nav('/meals', { replace: true })
+    try {
+      await del.mutateAsync(id)
+      toast.success('Meal deleted.')
+      nav('/meals', { replace: true })
+    } catch (e) {
+      toast.error(friendlyError(e))
+    }
   }
 
   if (isLoading) {
@@ -77,7 +99,7 @@ export default function MealDetail() {
             'It may have been deleted, or the connection dropped.'
           }
           action={
-            <button className="btn-primary" onClick={refetch}>
+            <button className="btn-primary" onClick={() => refetch()}>
               Try again
             </button>
           }
@@ -87,10 +109,10 @@ export default function MealDetail() {
   }
 
   return (
-    <div className="max-w-2xl mx-auto pb-8">
+    <div className="max-w-2xl mx-auto pb-8 md:pt-2">
       {/* Hero */}
-      <div className="relative">
-        <div className="relative aspect-[4/3] bg-gradient-to-br from-teal-50 to-teal-100 dark:from-[#0F2A47] dark:to-[#0B1F38] overflow-hidden">
+      <div className="relative md:px-6">
+        <div className="relative aspect-[4/3] md:aspect-[16/9] bg-gradient-to-br from-teal-50 to-teal-100 dark:from-[#0F2A47] dark:to-[#0B1F38] overflow-hidden md:rounded-[1.25rem]">
           {img ? (
             <img
               src={img}
@@ -105,7 +127,7 @@ export default function MealDetail() {
           <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/0 to-black/20" />
 
           <button
-            onClick={() => nav(-1)}
+            onClick={() => (window.history.length > 1 ? nav(-1) : nav('/meals'))}
             className="absolute top-3 left-3 w-10 h-10 rounded-full bg-black/50 text-white backdrop-blur grid place-items-center"
             aria-label="Back"
           >
@@ -121,7 +143,7 @@ export default function MealDetail() {
 
           {/* Score ring */}
           {meal.score != null && (
-            <div className="absolute -bottom-10 right-5">
+            <div className="absolute -bottom-10 right-5 md:right-11">
               <div className="rounded-full bg-white dark:bg-[#0F2A47] p-1.5 shadow-lift">
                 <ScoreRing
                   score={meal.score}
@@ -134,8 +156,9 @@ export default function MealDetail() {
           )}
 
           <div className="absolute bottom-3 left-4 right-24 text-white">
-            <div className="text-xs font-semibold uppercase tracking-wider opacity-80 capitalize">
-              {meal.meal_type || 'meal'}
+            <div className="text-xs font-bold uppercase tracking-wider opacity-85">
+              {meal.meal_type || 'meal'} · {dayLabel(meal.local_date)},{' '}
+              {shortTime(meal.created_at)}
             </div>
             <h1 className="text-xl md:text-2xl font-extrabold leading-tight drop-shadow">
               {meal.name || 'Your meal'}
@@ -145,12 +168,34 @@ export default function MealDetail() {
       </div>
 
       <div className="px-4 md:px-6 pt-12 space-y-4">
-        {/* Confidence chip */}
+        <div className="flex flex-wrap items-center gap-2 pr-24">
+          {meal.grade && (
+            <span
+              className="chip text-white"
+              style={{ background: gradeColor(meal.grade) }}
+            >
+              {meal.grade}
+            </span>
+          )}
+          {source && (
+            <span className="chip bg-black/[.04] dark:bg-white/[.06] text-navy/60 dark:text-slate-300">
+              <source.icon className="w-3 h-3" /> {source.label}
+            </span>
+          )}
+        </div>
+
+        {/* Confidence */}
         {lowConfidence && (
-          <div className="chip bg-okay/10 text-okay border border-okay/20">
-            ⚠️ I'm not fully sure about portions — feel free to describe it
-            again
+          <div className="rounded-2xl bg-okay/10 text-[#9a5b00] dark:text-okay border border-okay/25 p-3 text-sm">
+            ⚠️ I'm not fully sure about the portions. If it looks off,{' '}
+            <Link to="/meals/new?mode=foods" className="font-bold underline">
+              pick the foods yourself
+            </Link>
+            .
           </div>
+        )}
+        {meal.notes && !lowConfidence && (
+          <p className="text-xs text-navy/55 dark:text-slate-400">{meal.notes}</p>
         )}
 
         {/* Warnings banner */}
@@ -301,9 +346,9 @@ export default function MealDetail() {
 
           <div className="pt-2 border-t border-black/[.06] dark:border-white/[.06]">
             <div className="text-xs text-navy/55 dark:text-slate-400">
-              Not quite right?{' '}
-              <Link to="/meals/new" className="text-teal font-semibold">
-                Describe it instead
+              Not quite right? Delete it and{' '}
+              <Link to="/meals/new?mode=foods" className="text-teal font-bold">
+                pick the exact foods
               </Link>
               .
             </div>
@@ -385,53 +430,17 @@ export default function MealDetail() {
         </div>
       </div>
 
-      {/* Delete confirm */}
-      <AnimatePresence>
-        {confirmDel && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-black/40 grid place-items-center p-4"
-            onClick={() => setConfirmDel(false)}
-          >
-            <motion.div
-              initial={{ scale: 0.95, y: 8 }}
-              animate={{ scale: 1, y: 0 }}
-              exit={{ scale: 0.95 }}
-              onClick={(e) => e.stopPropagation()}
-              className="card p-5 max-w-sm w-full"
-            >
-              <h3 className="font-extrabold text-lg text-navy dark:text-white">
-                Delete this meal?
-              </h3>
-              <p className="text-sm text-navy/60 dark:text-slate-400 mt-1">
-                It will be removed from your history and the day's totals.
-              </p>
-              <div className="flex gap-2 mt-4 justify-end">
-                <button
-                  onClick={() => setConfirmDel(false)}
-                  className="btn-ghost"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={handleDelete}
-                  disabled={del.isPending}
-                  className="btn bg-danger text-white"
-                >
-                  {del.isPending ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Trash2 className="w-4 h-4" />
-                  )}
-                  Delete
-                </button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <ConfirmDialog
+        open={confirmDel}
+        onClose={() => setConfirmDel(false)}
+        onConfirm={handleDelete}
+        busy={del.isPending}
+        danger
+        icon={Trash2}
+        title="Delete this meal?"
+        message="It will be removed from your history and the day's totals."
+        confirmLabel="Delete"
+      />
     </div>
   )
 }

@@ -1,12 +1,32 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useSyncExternalStore } from 'react'
+
+// Shared store so the Profile toggle instantly shows/hides every mic button.
+const listeners = new Set()
+let enabled = (() => {
+  try {
+    return localStorage.getItem('hv_voice') !== 'off'
+  } catch {
+    return true
+  }
+})()
+
+function setEnabledValue(v) {
+  enabled = !!v
+  try {
+    localStorage.setItem('hv_voice', enabled ? 'on' : 'off')
+  } catch {
+    /* ignore */
+  }
+  listeners.forEach((fn) => fn())
+}
+
+const subscribe = (fn) => {
+  listeners.add(fn)
+  return () => listeners.delete(fn)
+}
 
 export function useVoicePreference() {
-  const [enabled, setEnabled] = useState(
-    () => localStorage.getItem('hv_voice') !== 'off',
-  )
-  useEffect(() => {
-    localStorage.setItem('hv_voice', enabled ? 'on' : 'off')
-  }, [enabled])
-  const toggle = useCallback(() => setEnabled((v) => !v), [])
-  return { enabled, setEnabled, toggle }
+  const value = useSyncExternalStore(subscribe, () => enabled)
+  const toggle = useCallback(() => setEnabledValue(!enabled), [])
+  return { enabled: value, setEnabled: setEnabledValue, toggle }
 }

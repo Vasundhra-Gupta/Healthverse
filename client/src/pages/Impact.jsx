@@ -35,7 +35,9 @@ import { SpeakButton } from '../components/ui/VoiceButton.jsx'
 import { EmptyState } from '../components/ui/EmptyState.jsx'
 import { SkeletonCard } from '../components/ui/Skeleton.jsx'
 // import { scoreColor } from '../lib/colors.js'
-import { fmt, shortDate } from '../lib/format.js'
+import { shortDate } from '../lib/format.js'
+import { Page } from '../components/ui/Page.jsx'
+import { PageHeader } from '../components/ui/PageHeader.jsx'
 
 const VERDICT = {
   improved: {
@@ -81,7 +83,7 @@ export default function Impact() {
           title="Couldn't load your impact story"
           message={error?.message || 'Try again in a moment.'}
           action={
-            <button className="btn-primary" onClick={refetch}>
+            <button className="btn-primary" onClick={() => refetch()}>
               Try again
             </button>
           }
@@ -92,7 +94,7 @@ export default function Impact() {
 
   if (data?.needs_more_reports) {
     return (
-      <div className="max-w-3xl mx-auto p-4 md:p-6 space-y-4">
+      <Page>
         <Header />
         <EmptyState
           icon={FilePlus2}
@@ -104,7 +106,7 @@ export default function Impact() {
             </Link>
           }
         />
-      </div>
+      </Page>
     )
   }
 
@@ -113,7 +115,7 @@ export default function Impact() {
   const caveat = data?.caveat || ''
 
   return (
-    <div className="max-w-3xl mx-auto p-4 md:p-6 space-y-4 pb-24 md:pb-8">
+    <Page>
       <Header />
 
       {narrative && (
@@ -143,25 +145,21 @@ export default function Impact() {
           <span>{caveat}</span>
         </p>
       )}
-    </div>
+    </Page>
   )
 }
 
 function Header() {
   return (
-    <header className="flex items-center gap-3">
-      <Link to="/" className="btn-ghost !px-2 md:hidden" aria-label="Back">
-        <ArrowLeft className="w-5 h-5" />
-      </Link>
-      <div>
-        <h1 className="text-2xl md:text-3xl font-extrabold text-navy dark:text-white">
-          Impact
-        </h1>
-        <p className="text-sm text-navy/55 dark:text-slate-400 mt-0.5">
-          How your habits connect to your lab numbers.
-        </p>
-      </div>
-    </header>
+    <PageHeader
+      title="Impact"
+      subtitle="How your habits connect to your lab numbers."
+      action={
+        <Link to="/reports" className="btn-soft btn-sm">
+          <FilePlus2 className="w-4 h-4" /> Reports
+        </Link>
+      }
+    />
   )
 }
 
@@ -197,10 +195,13 @@ function MetricCard({ metric }) {
     return pts
   }, [metric])
 
-  const bandLow = Number(metric.low)
-  const bandHigh = Number(metric.high)
-  const yMin = Math.min(bandLow, ...chartData.map((p) => p.value)) * 0.9
-  const yMax = Math.max(bandHigh, ...chartData.map((p) => p.value)) * 1.08
+  const hasLow = metric.low != null
+  const hasHigh = metric.high != null
+  const bandLow = hasLow ? Number(metric.low) : null
+  const bandHigh = hasHigh ? Number(metric.high) : null
+  const values = chartData.map((p) => p.value)
+  const yMin = Math.floor(Math.min(...values, ...(hasLow ? [bandLow] : [])) * 0.9)
+  const yMax = Math.ceil(Math.max(...values, ...(hasHigh ? [bandHigh] : [])) * 1.08)
 
   return (
     <motion.section
@@ -210,10 +211,13 @@ function MetricCard({ metric }) {
     >
       <div className="flex items-start justify-between gap-2">
         <div>
-          <h3 className="font-bold text-navy dark:text-white">{metric.name}</h3>
-          <div className="text-xs text-navy/55 dark:text-slate-400 mt-0.5">
-            Healthy range: {metric.low}–{metric.high} {metric.unit}
-          </div>
+          <h3 className="font-extrabold text-navy dark:text-white capitalize">{metric.name}</h3>
+          {(hasLow || hasHigh) && (
+            <div className="text-xs text-navy/55 dark:text-slate-400 mt-0.5">
+              Usual range: {hasLow ? metric.low : '—'}–{hasHigh ? metric.high : '—'}{' '}
+              {metric.unit}
+            </div>
+          )}
         </div>
         <span className={`chip ${v.bg} ${v.text} shrink-0`}>
           <VIcon className="w-3 h-3" /> {v.label}
@@ -249,7 +253,7 @@ function MetricCard({ metric }) {
                 fontSize: 12,
               }}
             />
-            {bandLow != null && bandHigh != null && (
+            {hasLow && hasHigh && (
               <ReferenceArea
                 y1={bandLow}
                 y2={bandHigh}
@@ -257,7 +261,7 @@ function MetricCard({ metric }) {
                 fillOpacity={0.08}
               />
             )}
-            {metric.high != null && (
+            {hasHigh && (
               <ReferenceLine
                 y={bandHigh}
                 stroke="#12A150"

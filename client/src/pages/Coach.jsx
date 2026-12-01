@@ -1,21 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
-import { AnimatePresence, motion } from 'framer-motion'
+import { motion } from 'framer-motion'
 import {
   Send,
   Loader2,
   Trash2,
   Sparkles,
-  MessageCircleHeart,
-  ArrowLeft,
   AlertTriangle,
   RefreshCw,
 } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useChatHistory, useSendChat, useClearChat } from '../hooks/useChat.js'
 import { Markdown } from '../components/Markdown.jsx'
 import { SafetyAlert } from '../components/SafetyAlert.jsx'
 import { MicButton, SpeakButton } from '../components/ui/VoiceButton.jsx'
 import { useToast } from '../components/ui/ToastProvider.jsx'
+import { ConfirmDialog } from '../components/ui/Modal.jsx'
+import { LogoMark } from '../components/Logo.jsx'
 import { friendlyError } from '../api/client.js'
 
 const SUGGESTIONS = [
@@ -31,11 +31,14 @@ export default function Coach() {
   const history = useChatHistory()
   const send = useSendChat()
   const clear = useClearChat()
+  const qc = useQueryClient()
 
   const [input, setInput] = useState('')
   const [localMsgs, setLocalMsgs] = useState([]) // optimistic turns before refetch
-  const [pendingReply, setPendingReply] = useState(null) // for safety-error retry
-  const scrollRef = useRef(null)
+  const [pendingReply, setPendingReply] = useState(null) // for error retry
+  const [confirmClear, setConfirmClear] = useState(false)
+  const endRef = useRef(null)
+  const inputRef = useRef(null)
 
   // Flatten server history into {role, content, safety?}
   const serverMsgs = useMemo(() => {
@@ -53,9 +56,16 @@ export default function Coach() {
   const messages = [...serverMsgs, ...localMsgs]
 
   useEffect(() => {
-    const el = scrollRef.current
-    if (el) el.scrollTop = el.scrollHeight
+    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
   }, [messages.length, send.isPending])
+
+  // Auto-grow the textarea
+  useEffect(() => {
+    const el = inputRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(el.scrollHeight, 140)}px`
+  }, [input])
 
   const submit = async (text) => {
     const trimmed = (text ?? input).trim()
@@ -67,6 +77,16 @@ export default function Coach() {
     ])
     try {
       const res = await send.mutateAsync(trimmed)
+      if (res?.safety?.level === 'error') {
+        // AI busy: nothing was saved on the server — keep a retry bubble
+        setLocalMsgs((m) => [
+          ...m,
+          { id: `e-${Date.now()}`, role: 'assistant', content: res.reply, safety: res.safety },
+        ])
+        setPendingReply(trimmed)
+        return
+      }
+      // Show the reply (with its safety level) right away…
       setLocalMsgs((m) => [
         ...m,
         {
@@ -77,6 +97,9 @@ export default function Coach() {
         },
       ])
       setPendingReply(null)
+      // …then swap the optimistic bubbles for the saved history (no duplicates)
+      await qc.invalidateQueries({ queryKey: ['chat', 'history'] })
+      setLocalMsgs((m) => m.filter((x) => x.safety?.level === 'error'))
     } catch (e) {
       const msg = friendlyError(e)
       toast.error(msg, { retry: () => submit(trimmed) })
@@ -94,79 +117,77 @@ export default function Coach() {
   }
 
   const onClear = async () => {
-    if (!confirm('Clear all chat history? This cannot be undone.')) return
     try {
       await clear.mutateAsync()
       setLocalMsgs([])
+      setPendingReply(null)
+      setConfirmClear(false)
       toast.success('Chat history cleared.')
     } catch (e) {
       toast.error(friendlyError(e))
     }
   }
 
+  const shown = messages
+
   return (
-    <div className="max-w-2xl mx-auto flex flex-col h-[calc(100dvh-3rem)] md:h-[calc(100dvh-4rem)]">
-      <header className="px-4 md:px-6 py-3 flex items-center gap-3 border-b border-black/[.04] dark:border-white/[.06]">
-        <Link to="/" className="btn-ghost !px-2 md:hidden" aria-label="Back">
-          <ArrowLeft className="w-5 h-5" />
-        </Link>
-        <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-teal to-teal-600 grid place-items-center text-white shadow-soft">
-          <MessageCircleHeart className="w-5 h-5" />
+    <div className="max-w-2xl mx-auto px-4 md:px-6 pt-3 md:pt-1">
+      <header className="flex items-center gap-3 pb-3">
+        <div className="relative">
+          <LogoMark size={44} />
+          <span className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-great ring-2 ring-mint dark:ring-ink" />
         </div>
         <div className="flex-1">
-          <div className="font-extrabold text-navy dark:text-white">Coach</div>
-          <div className="text-[11px] text-navy/55 dark:text-slate-400">
+          <div className="font-extrabold text-lg text-navy dark:text-white leading-tight">
+            Your coach
+          </div>
+          <div className="text-xs text-navy/55 dark:text-slate-400">
             Knows your meals, labs and goals
           </div>
         </div>
         <button
-          onClick={onClear}
-          className="btn-ghost !px-2"
+          onClick={() => setConfirmClear(true)}
+          className="btn-ghost btn-icon"
           aria-label="Clear chat"
-          disabled={clear.isPending}
+          disabled={clear.isPending || messages.length === 0}
         >
-          {clear.isPending ? (
-            <Loader2 className="w-5 h-5 animate-spin" />
-          ) : (
-            <Trash2 className="w-5 h-5" />
-          )}
+          <Trash2 className="w-5 h-5" />
         </button>
       </header>
 
-      <div
-        ref={scrollRef}
-        className="flex-1 overflow-y-auto px-4 md:px-6 py-3 space-y-3"
-      >
+      <div className="space-y-3 min-h-[45vh]">
         {history.isLoading && <ChatSkeleton />}
 
-        {!history.isLoading && messages.length === 0 && (
-          <WelcomeBlock onPick={submit} />
-        )}
+        {!history.isLoading && shown.length === 0 && <WelcomeBlock onPick={submit} />}
 
-        {messages.map((m, i) => (
+        {shown.map((m, i) => (
           <MessageBubble
             key={m.id || i}
             msg={m}
             onRetry={
               m.safety?.level === 'error' && pendingReply
-                ? () => submit(pendingReply)
+                ? () => {
+                    setLocalMsgs((x) => x.filter((y) => y.id !== m.id))
+                    submit(pendingReply)
+                  }
                 : undefined
             }
           />
         ))}
 
         {send.isPending && <TypingBubble />}
+        <div ref={endRef} className="h-1" />
       </div>
 
-      {/* Composer */}
-      <div className="px-4 md:px-6 pb-4 pt-2 border-t border-black/[.04] dark:border-white/[.06]">
-        {messages.length <= 2 && (
-          <div className="flex flex-wrap gap-2 pb-2">
-            {SUGGESTIONS.slice(0, 3).map((s) => (
+      {/* Composer — sticks above the mobile tab bar */}
+      <div className="sticky bottom-[calc(66px+env(safe-area-inset-bottom))] md:bottom-4 z-20 pt-3 pb-2 -mx-1 px-1 bg-gradient-to-t from-mint via-mint/95 to-transparent dark:from-ink dark:via-ink/95">
+        {shown.length <= 2 && !send.isPending && (
+          <div className="flex gap-2 pb-2 overflow-x-auto scrollbar-none">
+            {SUGGESTIONS.slice(0, 4).map((s) => (
               <button
                 key={s}
                 onClick={() => submit(s)}
-                className="chip bg-teal-50 dark:bg-teal/10 text-teal-700 dark:text-teal-300 border border-teal/20"
+                className="chip shrink-0 !py-1.5 bg-white dark:bg-white/[.06] text-teal-700 dark:text-teal-300 border border-teal/20 shadow-soft"
               >
                 {s}
               </button>
@@ -178,10 +199,11 @@ export default function Coach() {
             e.preventDefault()
             submit()
           }}
-          className="flex items-end gap-2 rounded-2xl bg-white dark:bg-white/[.04] border border-black/[.06] dark:border-white/[.08] p-1.5 focus-within:ring-2 focus-within:ring-teal/40"
+          className="flex items-end gap-1.5 card !rounded-2xl p-1.5 focus-within:ring-2 focus-within:ring-teal/40"
         >
           <MicButton onText={(t) => setInput((v) => (v ? `${v} ${t}` : t))} />
           <textarea
+            ref={inputRef}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
@@ -191,13 +213,15 @@ export default function Coach() {
               }
             }}
             rows={1}
+            maxLength={2000}
             placeholder="Ask anything about your health…"
-            className="flex-1 bg-transparent outline-none text-sm py-2.5 px-2 resize-none max-h-32"
+            aria-label="Message your coach"
+            className="flex-1 bg-transparent outline-none text-sm py-3 px-1.5 resize-none"
           />
           <button
             type="submit"
             disabled={!input.trim() || send.isPending}
-            className="btn-primary !min-h-[40px] !px-3"
+            className="btn-primary btn-icon !rounded-xl"
             aria-label="Send"
           >
             {send.isPending ? (
@@ -207,10 +231,22 @@ export default function Coach() {
             )}
           </button>
         </form>
-        <p className="text-[10px] text-center text-navy/50 dark:text-slate-500 mt-2">
+        <p className="text-[10px] text-center text-navy/45 dark:text-slate-500 mt-1.5">
           Educational only — never a substitute for a doctor.
         </p>
       </div>
+
+      <ConfirmDialog
+        open={confirmClear}
+        onClose={() => setConfirmClear(false)}
+        onConfirm={onClear}
+        busy={clear.isPending}
+        danger
+        icon={Trash2}
+        title="Clear chat history?"
+        message="All past messages with your coach will be deleted. This can't be undone."
+        confirmLabel="Clear"
+      />
     </div>
   )
 }
@@ -226,8 +262,8 @@ function WelcomeBlock({ onPick }) {
     >
       <div className="flex items-center gap-2 text-teal">
         <Sparkles className="w-4 h-4" />
-        <span className="text-xs font-bold uppercase tracking-wider">
-          Your coach
+        <span className="text-xs font-extrabold uppercase tracking-wider">
+          Hi, I'm your coach
         </span>
       </div>
       <h2 className="text-lg font-extrabold text-navy dark:text-white">
@@ -242,7 +278,7 @@ function WelcomeBlock({ onPick }) {
           <button
             key={s}
             onClick={() => onPick(s)}
-            className="chip bg-teal-50 dark:bg-teal/10 text-teal-700 dark:text-teal-300 border border-teal/20"
+            className="chip !py-1.5 bg-teal-50 dark:bg-teal/10 text-teal-700 dark:text-teal-300 border border-teal/20 hover:bg-teal-100"
           >
             {s}
           </button>
@@ -292,7 +328,7 @@ function MessageBubble({ msg, onRetry }) {
         className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 ${
           isUser
             ? 'bg-teal text-white rounded-br-sm'
-            : 'bg-white dark:bg-[#0F2A47] border border-black/[.04] dark:border-white/[.06] rounded-bl-sm'
+            : 'bg-white dark:bg-ink-card border border-black/[.04] dark:border-white/[.06] rounded-bl-sm shadow-soft'
         }`}
       >
         {!isUser && safety?.level === 'filtered' && (
@@ -322,7 +358,7 @@ function TypingBubble() {
       animate={{ opacity: 1, y: 0 }}
       className="flex justify-start"
     >
-      <div className="bg-white dark:bg-[#0F2A47] border border-black/[.04] dark:border-white/[.06] rounded-2xl rounded-bl-sm px-3 py-2.5 flex items-center gap-1.5">
+      <div className="bg-white dark:bg-ink-card border border-black/[.04] dark:border-white/[.06] rounded-2xl rounded-bl-sm px-3 py-2.5 flex items-center gap-1.5">
         {[0, 1, 2].map((i) => (
           <motion.span
             key={i}

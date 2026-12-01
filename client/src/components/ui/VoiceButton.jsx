@@ -3,6 +3,7 @@ import { Mic, MicOff, Volume2, VolumeX } from 'lucide-react'
 import { hasSTT, hasTTS, listen, speak, stopSpeaking } from '../../lib/voice.js'
 import { useVoicePreference } from '../../hooks/useVoicePreference.js'
 import { motion } from 'framer-motion'
+import { plainText } from '../../lib/text.js'
 
 /** Mic button: streams partial transcripts into onText */
 export function MicButton({ onText, lang = 'en-IN', className = '' }) {
@@ -34,7 +35,7 @@ export function MicButton({ onText, lang = 'en-IN', className = '' }) {
       onClick={toggle}
       whileTap={{ scale: 0.92 }}
       aria-label={listening ? 'Stop dictation' : 'Dictate with voice'}
-      className={`btn-ghost !p-3 relative ${className}`}
+      className={`btn-ghost btn-icon relative ${className}`}
     >
       {listening ? (
         <MicOff className="w-5 h-5 text-danger" />
@@ -56,17 +57,33 @@ export function MicButton({ onText, lang = 'en-IN', className = '' }) {
 export function SpeakButton({ text, lang = 'en-IN', className = '' }) {
   const { enabled } = useVoicePreference()
   const [speaking, setSpeaking] = useState(false)
+  const ivRef = useRef(null)
+
+  useEffect(
+    () => () => {
+      if (ivRef.current) {
+        clearInterval(ivRef.current)
+        stopSpeaking()
+      }
+    },
+    [],
+  )
+
   if (!enabled || !hasTTS || !text) return null
   const toggle = () => {
     if (speaking) {
       stopSpeaking()
+      clearInterval(ivRef.current)
+      ivRef.current = null
       setSpeaking(false)
     } else {
-      speak(text, { lang })
+      speak(plainText(text), { lang })
       setSpeaking(true)
-      const iv = setInterval(() => {
+      clearInterval(ivRef.current)
+      ivRef.current = setInterval(() => {
         if (!window.speechSynthesis.speaking) {
-          clearInterval(iv)
+          clearInterval(ivRef.current)
+          ivRef.current = null
           setSpeaking(false)
         }
       }, 400)
@@ -77,7 +94,7 @@ export function SpeakButton({ text, lang = 'en-IN', className = '' }) {
       type="button"
       onClick={toggle}
       aria-label={speaking ? 'Stop' : 'Listen'}
-      className={`btn-ghost !p-2 ${className}`}
+      className={`btn-ghost btn-icon !w-9 !h-9 ${className}`}
     >
       {speaking ? (
         <VolumeX className="w-4 h-4" />

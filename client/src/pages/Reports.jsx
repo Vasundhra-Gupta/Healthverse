@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
-import { AnimatePresence, motion } from 'framer-motion'
+import { useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import { motion } from 'framer-motion'
 import {
   FileText,
   UploadCloud,
@@ -27,46 +28,33 @@ import { SkeletonCard } from '../components/ui/Skeleton.jsx'
 import { useToast } from '../components/ui/ToastProvider.jsx'
 import { friendlyError } from '../api/client.js'
 import { todayISO, shortDate } from '../lib/format.js'
+import { Page } from '../components/ui/Page.jsx'
+import { PageHeader } from '../components/ui/PageHeader.jsx'
+import { ConfirmDialog } from '../components/ui/Modal.jsx'
 
 const ACCEPT = '.pdf,.png,.jpg,.jpeg,.webp,.txt'
 const MAX_BYTES = 10 * 1024 * 1024
 
 export default function Reports() {
-  const [view, setView] = useState({ name: 'list' }) // 'list' | 'upload' | 'detail'
-  const [openId, setOpenId] = useState(null)
+  const { id } = useParams()
+  const nav = useNavigate()
+  const [uploading, setUploading] = useState(false)
 
-  if (view.name === 'upload') {
+  if (id) return <DetailView id={id} onBack={() => nav('/reports')} />
+  if (uploading)
     return (
       <UploadView
-        onBack={() => setView({ name: 'list' })}
-        onUploaded={(id) => {
-          setView({ name: 'list' })
-          if (id) {
-            setOpenId(id)
-            setView({ name: 'detail' })
-          }
+        onBack={() => setUploading(false)}
+        onUploaded={(newId) => {
+          setUploading(false)
+          if (newId) nav(`/reports/${newId}`)
         }}
       />
     )
-  }
-  if (view.name === 'detail' && openId) {
-    return (
-      <DetailView
-        id={openId}
-        onBack={() => {
-          setOpenId(null)
-          setView({ name: 'list' })
-        }}
-      />
-    )
-  }
   return (
     <ListView
-      onUpload={() => setView({ name: 'upload' })}
-      onOpen={(id) => {
-        setOpenId(id)
-        setView({ name: 'detail' })
-      }}
+      onUpload={() => setUploading(true)}
+      onOpen={(docId) => nav(`/reports/${docId}`)}
     />
   )
 }
@@ -78,20 +66,16 @@ function ListView({ onUpload, onOpen }) {
   const docs = Array.isArray(data) ? data : data?.items || data?.documents || []
 
   return (
-    <div className="max-w-2xl mx-auto p-4 md:p-6 space-y-4">
-      <header className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-extrabold text-navy dark:text-white">
-            Lab reports
-          </h1>
-          <p className="text-sm text-navy/55 dark:text-slate-400 mt-0.5">
-            Upload reports so your coach can connect habits to numbers.
-          </p>
-        </div>
-        <button onClick={onUpload} className="btn-primary">
-          <UploadCloud className="w-4 h-4" /> Upload
-        </button>
-      </header>
+    <Page>
+      <PageHeader
+        title="Lab reports"
+        subtitle="Upload reports so your coach can connect habits to numbers."
+        action={
+          <button onClick={onUpload} className="btn-primary">
+            <UploadCloud className="w-4 h-4" /> Upload
+          </button>
+        }
+      />
 
       {isLoading && (
         <>
@@ -106,7 +90,7 @@ function ListView({ onUpload, onOpen }) {
           title="Couldn't load reports"
           message={error?.message || 'Try again in a moment.'}
           action={
-            <button className="btn-primary" onClick={refetch}>
+            <button className="btn-primary" onClick={() => refetch()}>
               Try again
             </button>
           }
@@ -133,7 +117,7 @@ function ListView({ onUpload, onOpen }) {
             onClick={() => onOpen(d.id)}
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0, transition: { delay: i * 0.04 } }}
-            className="w-full text-left card p-4 flex items-center gap-3 hover:shadow-lift transition"
+            className="w-full text-left card card-hover p-4 flex items-center gap-3"
           >
             <div className="w-11 h-11 rounded-2xl bg-teal-50 dark:bg-teal/10 text-teal grid place-items-center shrink-0">
               <FileText className="w-5 h-5" />
@@ -151,9 +135,16 @@ function ListView({ onUpload, onOpen }) {
                   </>
                 )}
               </div>
-              {d.summary && (
-                <div className="text-xs text-navy/60 dark:text-slate-400 mt-1 line-clamp-1">
-                  {d.summary}
+              {d.metrics?.some((m) => m.status !== 'normal') && (
+                <div className="flex flex-wrap gap-1 mt-1.5">
+                  {d.metrics
+                    .filter((m) => m.status !== 'normal')
+                    .slice(0, 3)
+                    .map((m) => (
+                      <span key={m.name} className="chip !py-0.5 bg-danger/10 text-danger capitalize">
+                        {m.name} {m.status}
+                      </span>
+                    ))}
                 </div>
               )}
             </div>
@@ -161,7 +152,7 @@ function ListView({ onUpload, onOpen }) {
           </motion.button>
         ))}
       </div>
-    </div>
+    </Page>
   )
 }
 
@@ -205,9 +196,9 @@ function UploadView({ onBack, onUploaded }) {
   }
 
   return (
-    <div className="max-w-2xl mx-auto p-4 md:p-6 space-y-4">
+    <Page>
       <header className="flex items-center gap-3">
-        <button onClick={onBack} className="btn-ghost !px-2" aria-label="Back">
+        <button onClick={onBack} className="btn-outline btn-icon" aria-label="Back">
           <ArrowLeft className="w-5 h-5" />
         </button>
         <div>
@@ -238,7 +229,10 @@ function UploadView({ onBack, onUploaded }) {
           type="file"
           accept={ACCEPT}
           hidden
-          onChange={(e) => acceptFile(e.target.files?.[0])}
+          onChange={(e) => {
+            acceptFile(e.target.files?.[0])
+            e.target.value = ''
+          }}
         />
         {up.isPending ? (
           <AnalysingState />
@@ -276,7 +270,7 @@ function UploadView({ onBack, onUploaded }) {
           value={reportDate}
           max={todayISO()}
           onChange={(e) => setReportDate(e.target.value)}
-          className="mt-1 w-full rounded-xl border border-black/[.06] dark:border-white/[.08] bg-white dark:bg-white/[.04] px-3 min-h-[44px] text-sm outline-none focus:ring-2 focus:ring-teal/40"
+          className="input mt-1"
         />
         <span className="text-[11px] text-navy/50 dark:text-slate-500 mt-1 block">
           The date printed on the report — used to order readings against your
@@ -303,7 +297,7 @@ function UploadView({ onBack, onUploaded }) {
         )}
         {up.isPending ? 'Analysing report…' : 'Upload and analyse'}
       </button>
-    </div>
+    </Page>
   )
 }
 
@@ -359,7 +353,7 @@ function DetailView({ id, onBack }) {
           title="Couldn't open report"
           message={error?.message || 'Try again.'}
           action={
-            <button className="btn-primary" onClick={refetch}>
+            <button className="btn-primary" onClick={() => refetch()}>
               Try again
             </button>
           }
@@ -369,9 +363,9 @@ function DetailView({ id, onBack }) {
   }
 
   return (
-    <div className="max-w-2xl mx-auto p-4 md:p-6 space-y-4 pb-10">
+    <Page>
       <header className="flex items-center gap-3">
-        <button onClick={onBack} className="btn-ghost !px-2" aria-label="Back">
+        <button onClick={onBack} className="btn-outline btn-icon" aria-label="Back">
           <ArrowLeft className="w-5 h-5" />
         </button>
         <div className="flex-1">
@@ -385,7 +379,7 @@ function DetailView({ id, onBack }) {
         </div>
         <button
           onClick={() => setConfirmDel(true)}
-          className="btn-ghost !px-2"
+          className="btn-ghost btn-icon"
           aria-label="Delete"
         >
           <Trash2 className="w-5 h-5 text-danger" />
@@ -415,15 +409,15 @@ function DetailView({ id, onBack }) {
             {metrics.map((m, i) => (
               <div key={i}>
                 <div className="flex items-center justify-between text-sm mb-1">
-                  <span className="font-semibold text-navy dark:text-white">
+                  <span className="font-semibold text-navy dark:text-white capitalize">
                     {m.name}
                   </span>
                   <StatusChip status={m.status} />
                 </div>
                 <RangeBar
                   value={Number(m.value)}
-                  low={Number(m.low)}
-                  high={Number(m.high)}
+                  low={m.low}
+                  high={m.high}
                   unit={m.unit || ''}
                   status={m.status}
                 />
@@ -433,52 +427,18 @@ function DetailView({ id, onBack }) {
         </section>
       )}
 
-      <AnimatePresence>
-        {confirmDel && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-black/40 grid place-items-center p-4"
-            onClick={() => setConfirmDel(false)}
-          >
-            <motion.div
-              initial={{ scale: 0.95 }}
-              animate={{ scale: 1 }}
-              onClick={(e) => e.stopPropagation()}
-              className="card p-5 max-w-sm w-full"
-            >
-              <h3 className="font-extrabold text-lg text-navy dark:text-white">
-                Delete this report?
-              </h3>
-              <p className="text-sm text-navy/60 dark:text-slate-400 mt-1">
-                This also removes it from your Impact timeline.
-              </p>
-              <div className="flex gap-2 mt-4 justify-end">
-                <button
-                  onClick={() => setConfirmDel(false)}
-                  className="btn-ghost"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={handleDelete}
-                  disabled={del.isPending}
-                  className="btn bg-danger text-white"
-                >
-                  {del.isPending ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Trash2 className="w-4 h-4" />
-                  )}{' '}
-                  Delete
-                </button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
+      <ConfirmDialog
+        open={confirmDel}
+        onClose={() => setConfirmDel(false)}
+        onConfirm={handleDelete}
+        busy={del.isPending}
+        danger
+        icon={Trash2}
+        title="Delete this report?"
+        message="Its values are removed from your trends and Impact timeline."
+        confirmLabel="Delete"
+      />
+    </Page>
   )
 }
 

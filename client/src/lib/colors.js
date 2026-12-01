@@ -2,29 +2,45 @@
 // Heatmap, Home, Progress, MealDetail, Impact, etc.
 
 /**
- * Score → colour, based on the HealthVerse grade bands.
+ * Score → colour. Bands match the server's grades
+ * (meal_scoring.grade_for: Great ≥80, Good ≥60, Okay ≥40, else Needs work).
  * @param {number|null|undefined} score
  * @returns {string} hex colour
  */
 export function scoreColor(score) {
-  if (score == null || Number.isNaN(score)) return '#94A3B8' // slate fallback
-  if (score >= 85) return '#12A150' // great
-  if (score >= 70) return '#7BC043' // good
-  if (score >= 55) return '#F5A524' // okay
-  return '#EF6A4C'                  // needs work
+  if (score == null || Number.isNaN(Number(score))) return '#94A3B8' // slate
+  if (score >= 80) return '#12A150' // great
+  if (score >= 60) return '#7BC043' // good
+  if (score >= 40) return '#F5A524' // okay
+  return '#EF6A4C' // needs work
 }
 
 /**
- * Grade string ("A", "B+", "Needs work", etc.) → colour.
- * Matches by first letter so "A+", "A", "A-" all resolve identically.
+ * Grade string → colour. Handles the server's words
+ * ("Great", "Good", "Okay", "Needs work") and letter grades.
  * @param {string} grade
  * @returns {string} hex colour
  */
 export function gradeColor(grade = '') {
-  const g = String(grade).trim().toUpperCase()
-  if (g.startsWith('A')) return '#12A150'
-  if (g.startsWith('B')) return '#7BC043'
-  if (g.startsWith('C')) return '#F5A524'
+  const g = String(grade).trim().toLowerCase()
+  if (g.startsWith('great') || g.startsWith('excellent') || g.startsWith('a'))
+    return '#12A150'
+  if (g.startsWith('good') || g.startsWith('strong') || g.startsWith('b'))
+    return '#7BC043'
+  if (g.startsWith('okay') || g.startsWith('steady') || g.startsWith('c'))
+    return '#F5A524'
+  return '#EF6A4C'
+}
+
+/**
+ * Calories eaten vs target → colour (under = teal, near = green, over = orange/red).
+ */
+export function calorieColor(eaten, target) {
+  if (!target) return 'var(--color-teal)'
+  const r = eaten / target
+  if (r <= 0.9) return '#13A89E'
+  if (r <= 1.05) return '#12A150'
+  if (r <= 1.2) return '#F5A524'
   return '#EF6A4C'
 }
 
@@ -75,8 +91,8 @@ export function verdictColor(verdict) {
  * @returns {string}
  */
 export function heatmapColor(score, active) {
-  if (!active) return 'rgba(0,0,0,.06)'
-  if (score == null) return 'rgba(19,168,158,.30)'
+  if (!active) return null // use the themed empty-cell class instead
+  if (score == null) return 'rgba(19,168,158,.35)'
   return scoreColor(score)
 }
 

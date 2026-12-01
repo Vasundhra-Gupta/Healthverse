@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <!-- Simplified mark for favicons (16-32px) -->
+  <defs>
+    <linearGradient id="hvTile" x1="8" y1="4" x2="58" y2="62" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1FCDB9"/>
+      <stop offset=".55" stop-color="#13A89E"/>
+      <stop offset="1" stop-color="#0B6A7A"/>
+    </linearGradient>
+    <linearGradient id="hvShine" x1="32" y1="4" x2="32" y2="36" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff" stop-opacity=".24"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#hvTile)"/>
+  <path d="M32 50 C19.5 42 13 35.3 13 27.4 C13 21.4 17.5 17 23 17 C27.2 17 30.2 19.4 32 23 C33.8 19.4 36.8 17 41 17 C46.5 17 51 21.4 51 27.4 C51 35.3 44.5 42 32 50 Z" fill="#fff"/>
+  <path d="M17.5 31.5 H25 L28.4 25 L32.6 38.5 L36.2 28.6 L38.4 31.5 H46.5" stroke="#13A89E" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

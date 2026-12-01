@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
@@ -10,7 +10,6 @@ import {
   Zap,
   Footprints,
   Sparkles,
-  ArrowLeft,
 } from 'lucide-react'
 import { CheckinCard } from '../components/CheckinCard.jsx'
 import { EmptyState } from '../components/ui/EmptyState.jsx'
@@ -24,6 +23,9 @@ import {
 } from '../hooks/useCheckins.js'
 import { useToast } from '../components/ui/ToastProvider.jsx'
 import { friendlyError } from '../api/client.js'
+import { Page } from '../components/ui/Page.jsx'
+import { PageHeader } from '../components/ui/PageHeader.jsx'
+import { humanize, shortDate } from '../lib/format.js'
 
 export default function Checkins() {
   const { data, isLoading, isError, error, refetch } = useTodayCheckins()
@@ -32,6 +34,8 @@ export default function Checkins() {
   const toast = useToast()
   const [bubble, setBubble] = useState(null) // coach feedback text
   const [doneThisSession, setDoneThisSession] = useState(0)
+  const bubbleTimer = useRef(null)
+  useEffect(() => () => clearTimeout(bubbleTimer.current), [])
 
   const pending = data?.pending || []
   const done = data?.done || []
@@ -44,13 +48,8 @@ export default function Checkins() {
       setDoneThisSession((n) => n + 1)
       if (res?.feedback) {
         setBubble(res.feedback)
-        setTimeout(() => setBubble(null), 4200)
-      }
-      if (res?.profile) {
-        // keep local copy in sync without blocking UI
-        try {
-          localStorage.setItem('hv_profile_cache', JSON.stringify(res.profile))
-        } catch {}
+        clearTimeout(bubbleTimer.current)
+        bubbleTimer.current = setTimeout(() => setBubble(null), 4500)
       }
     } catch (e) {
       toast.error(friendlyError(e))
@@ -67,20 +66,13 @@ export default function Checkins() {
   }
 
   return (
-    <div className="max-w-2xl mx-auto p-4 md:p-6 space-y-4">
-      <header className="flex items-center gap-3">
-        <Link to="/" className="btn-ghost !px-2" aria-label="Back to home">
-          <ArrowLeft className="w-5 h-5" />
-        </Link>
-        <div>
-          <h1 className="text-2xl md:text-3xl font-extrabold text-navy dark:text-white">
-            Check-in
-          </h1>
-          <p className="text-sm text-navy/55 dark:text-slate-400 mt-0.5">
-            Two minutes a day keeps your coach sharp.
-          </p>
-        </div>
-      </header>
+    <Page>
+      <PageHeader
+        back
+        backTo="/"
+        title="Check-in"
+        subtitle="Two minutes a day keeps your coach sharp."
+      />
 
       {isLoading && <SkeletonCard />}
 
@@ -90,7 +82,7 @@ export default function Checkins() {
           title="Couldn't load your check-ins"
           message={error?.message || 'Try again in a moment.'}
           action={
-            <button className="btn-primary" onClick={refetch}>
+            <button className="btn-primary" onClick={() => refetch()}>
               Try again
             </button>
           }
@@ -109,9 +101,25 @@ export default function Checkins() {
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, y: -40, transition: { duration: 0.22 } }}
               >
-                <div className="text-xs font-bold uppercase tracking-wider text-navy/50 dark:text-slate-400 mb-2">
-                  Question {doneThisSession + 1} of{' '}
-                  {pending.length + doneThisSession}
+                <div className="flex items-center justify-between mb-2">
+                  <span className="section-title">
+                    Question {doneThisSession + 1} of{' '}
+                    {pending.length + doneThisSession}
+                  </span>
+                  <span className="flex gap-1">
+                    {Array.from({ length: pending.length + doneThisSession }).map((_, i) => (
+                      <span
+                        key={i}
+                        className={`h-1.5 rounded-full transition-all ${
+                          i < doneThisSession
+                            ? 'w-4 bg-teal'
+                            : i === doneThisSession
+                              ? 'w-6 bg-teal/60'
+                              : 'w-1.5 bg-black/10 dark:bg-white/15'
+                        }`}
+                      />
+                    ))}
+                  </span>
                 </div>
                 <CheckinCard
                   item={current}
@@ -136,7 +144,7 @@ export default function Checkins() {
             initial={{ opacity: 0, y: 12, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -8 }}
-            className="fixed inset-x-4 bottom-24 md:left-1/2 md:-translate-x-1/2 md:max-w-md z-40"
+            className="fixed inset-x-4 bottom-28 md:bottom-10 md:left-auto md:right-10 md:w-96 z-40"
             role="status"
           >
             <div className="relative bg-teal text-white rounded-2xl rounded-bl-sm p-3 shadow-lift">
@@ -153,9 +161,7 @@ export default function Checkins() {
       {/* Today's done list */}
       {done.length > 0 && (
         <section className="card p-4">
-          <h2 className="text-sm font-bold uppercase tracking-wider text-navy/50 dark:text-slate-400 mb-2">
-            Answered today
-          </h2>
+          <h2 className="section-title mb-3">Answered today</h2>
           <ul className="space-y-2">
             {done.map((d) => (
               <li key={d.id} className="flex items-center gap-2 text-sm">
@@ -163,7 +169,7 @@ export default function Checkins() {
                 <span className="text-navy/70 dark:text-slate-300 flex-1 truncate">
                   {d.prompt}
                 </span>
-                <span className="text-xs text-navy/50 dark:text-slate-400 whitespace-nowrap">
+                <span className="text-xs font-bold text-navy/60 dark:text-slate-300 whitespace-nowrap">
                   {renderAnswer(d)}
                 </span>
               </li>
@@ -174,14 +180,23 @@ export default function Checkins() {
 
       {/* 14-day trends */}
       <TrendsPanel />
-    </div>
+    </Page>
   )
 }
 
 function renderAnswer(d) {
+  if (d.status === 'skipped') return 'Skipped'
   if (d.answer == null) return '—'
-  if (typeof d.answer === 'object') return JSON.stringify(d.answer)
-  return String(d.answer)
+  const unit = d.meta?.unit ? ` ${d.meta.unit}` : ''
+  if (d.kind === 'scale' && d.meta?.labels) {
+    const lbl = d.meta.labels[Number(d.answer) - (d.meta.min ?? 1)]
+    if (lbl) return `${lbl.emoji || ''} ${lbl.label || lbl}`.trim()
+  }
+  if (d.kind === 'choice' && d.meta?.options) {
+    const i = d.meta.options.indexOf(d.answer)
+    if (i >= 0 && d.meta.titles?.[i]) return d.meta.titles[i]
+  }
+  return `${humanize(d.answer)}${unit}`
 }
 
 function AllCaughtUp({ doneCount }) {
@@ -211,73 +226,62 @@ function AllCaughtUp({ doneCount }) {
 
 /* ────────────── Trends panel ────────────── */
 
+const TREND_META = [
+  { key: 'sleep_hours', label: 'Sleep', unit: 'h', icon: Moon, color: '#6B7CFF' },
+  { key: 'energy', label: 'Energy', unit: '/5', icon: Zap, color: '#F5A524' },
+  { key: 'water_glasses', label: 'Water', unit: ' glasses', icon: Droplets, color: '#13A89E' },
+  { key: 'activity_minutes', label: 'Activity', unit: ' min', icon: Footprints, color: '#12A150' },
+]
+
 function TrendsPanel() {
   const { data, isLoading } = useCheckinLog(14)
-  const parsed = useMemo(() => {
-    if (!data) return null
-    // Backend shape may be: { entries: [...] } or an array of {date, key, answer}
-    const entries = Array.isArray(data) ? data : data.entries || data.log || []
-    const byKey = new Map()
-    for (const e of entries) {
-      if (!e?.key) continue
-      if (!byKey.has(e.key)) byKey.set(e.key, [])
-      byKey.get(e.key).push({ date: e.date, value: num(e.answer) })
-    }
-    return byKey
-  }, [data])
+  // Server returns one row per day: { date, sleep_hours, energy, water_glasses, ... }
+  const rows = useMemo(
+    () => (Array.isArray(data) ? [...data].sort((a, b) => (a.date < b.date ? -1 : 1)) : []),
+    [data],
+  )
 
-  const meta = [
-    {
-      key: 'sleep_hours',
-      label: 'Sleep',
-      unit: 'h',
-      icon: Moon,
-      color: '#6B7CFF',
-    },
-    { key: 'energy', label: 'Energy', unit: '/5', icon: Zap, color: '#F5A524' },
-    {
-      key: 'water_glasses',
-      label: 'Water',
-      unit: '',
-      icon: Droplets,
-      color: '#13A89E',
-    },
-    {
-      key: 'minutes_active',
-      label: 'Activity',
-      unit: 'min',
-      icon: Footprints,
-      color: '#12A150',
-    },
-  ]
+  const cards = TREND_META.map((m) => ({
+    ...m,
+    series: rows
+      .filter((r) => r[m.key] != null)
+      .map((r) => ({ date: shortDate(r.date), value: num(r[m.key]) })),
+  })).filter((c) => c.series.length > 0)
 
   return (
     <section className="space-y-3">
-      <h2 className="text-sm font-bold uppercase tracking-wider text-navy/50 dark:text-slate-400">
-        Last 14 days
-      </h2>
+      <h2 className="section-title px-1">Last 14 days</h2>
 
       {isLoading && <SkeletonCard />}
 
-      {!isLoading && parsed && (
+      {!isLoading && cards.length === 0 && (
+        <div className="card p-5 text-sm text-navy/55 dark:text-slate-400 flex items-center gap-3">
+          <Activity className="w-5 h-5 text-teal shrink-0" />
+          Answer sleep, energy and water check-ins — your trends will show up here.
+        </div>
+      )}
+
+      {!isLoading && cards.length > 0 && (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {meta.map((m) => {
-            const series = parsed.get(m.key) || []
-            if (series.length < 2) return null
+          {cards.map((m) => {
             const Icon = m.icon
             return (
               <div key={m.key} className="card p-4">
                 <div className="flex items-center gap-2 mb-1">
                   <Icon className="w-4 h-4" style={{ color: m.color }} />
-                  <span className="text-xs font-bold uppercase tracking-wider text-navy/60 dark:text-slate-400">
-                    {m.label}
-                  </span>
-                  <span className="ml-auto text-xs text-navy/50 dark:text-slate-400">
-                    avg {avg(series.map((s) => s.value))}
+                  <span className="section-title">{m.label}</span>
+                  <span className="ml-auto text-xs font-bold text-navy/60 dark:text-slate-300">
+                    avg {avg(m.series.map((s) => s.value))}
                     {m.unit}
                   </span>
                 </div>
-                <TrendChart data={series} color={m.color} height={140} />
+                {m.series.length >= 2 ? (
+                  <TrendChart data={m.series} color={m.color} height={130} />
+                ) : (
+                  <p className="text-xs text-navy/50 dark:text-slate-500 py-6 text-center">
+                    One more day of data to draw a trend.
+                  </p>
+                )}
               </div>
             )
           })}

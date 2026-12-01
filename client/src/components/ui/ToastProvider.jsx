@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useState } from 'react'
+import { createContext, useCallback, useContext, useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { CheckCircle2, AlertTriangle, Info, X } from 'lucide-react'
 
@@ -19,20 +19,31 @@ export function ToastProvider({ children }) {
     setToasts((cur) => [...cur, t])
     setTimeout(
       () => setToasts((cur) => cur.filter((x) => x.id !== id)),
-      opts.duration || 4200,
+      opts.duration || (opts.retry ? 7000 : 4200),
     )
   }, [])
-  const remove = (id) => setToasts((c) => c.filter((t) => t.id !== id))
-  const api = {
-    toast: push,
-    success: (m, o) => push(m, { ...o, type: 'success' }),
-    error: (m, o) => push(m, { ...o, type: 'error' }),
-    info: (m, o) => push(m, { ...o, type: 'info' }),
-  }
+  const remove = useCallback(
+    (id) => setToasts((c) => c.filter((t) => t.id !== id)),
+    [],
+  )
+  // Stable object: pages put `toast` in effect deps without re-running them
+  const api = useMemo(
+    () => ({
+      toast: push,
+      success: (m, o) => push(m, { ...o, type: 'success' }),
+      error: (m, o) => push(m, { ...o, type: 'error' }),
+      info: (m, o) => push(m, { ...o, type: 'info' }),
+    }),
+    [push],
+  )
   return (
     <ToastCtx.Provider value={api}>
       {children}
-      <div className="fixed inset-x-0 md:top-3 top-3 z-60 flex flex-col items-center gap-2 px-3 pointer-events-none">
+      <div
+        className="fixed inset-x-0 top-3 z-[80] flex flex-col items-center gap-2 px-3 pointer-events-none"
+        style={{ paddingTop: 'env(safe-area-inset-top)' }}
+        aria-live="polite"
+      >
         <AnimatePresence>
           {toasts.map((t) => (
             <motion.div

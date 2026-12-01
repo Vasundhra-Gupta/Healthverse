@@ -53,11 +53,11 @@ export function CheckinCard({ item, onAnswer, onSkip }) {
                   setValue(v)
                   onAnswer(v)
                 }}
-                className={`rounded-2xl py-3 text-center text-xs font-semibold border transition
+                className={`rounded-2xl py-3 px-1 text-center text-[11px] sm:text-xs font-bold border transition
                   ${
                     active
-                      ? 'bg-teal text-white border-teal scale-[1.03]'
-                      : 'bg-white dark:bg-white/5 border-black/5 dark:border-white/10 hover:border-teal/40'
+                      ? 'bg-teal text-white border-teal scale-[1.03] shadow-soft'
+                      : 'bg-white dark:bg-white/5 border-black/[.06] dark:border-white/10 hover:border-teal/40 hover:-translate-y-0.5'
                   }`}
               >
                 <div className="text-lg">{lbl?.emoji || ''}</div>
@@ -74,18 +74,21 @@ export function CheckinCard({ item, onAnswer, onSkip }) {
             <button
               onClick={() =>
                 setValue((v) =>
-                  Math.max(meta.min ?? 0, (v ?? 0) - (meta.step || 1)),
+                  Math.max(
+                    meta.min ?? 0,
+                    +((v ?? 0) - (meta.step || 1)).toFixed(2),
+                  ),
                 )
               }
-              className="btn-soft !w-12 !px-0 text-xl"
+              className="btn-soft btn-icon text-xl"
               aria-label="decrease"
             >
               −
             </button>
-            <div className="text-3xl font-extrabold w-24 text-center">
+            <div className="text-3xl font-extrabold w-28 text-center tabular-nums">
               {value}
               {meta.unit && (
-                <span className="text-sm font-medium text-navy/60 ml-1">
+                <span className="text-sm font-medium text-navy/60 dark:text-slate-400 ml-1">
                   {meta.unit}
                 </span>
               )}
@@ -93,10 +96,13 @@ export function CheckinCard({ item, onAnswer, onSkip }) {
             <button
               onClick={() =>
                 setValue((v) =>
-                  Math.min(meta.max ?? 99, (v ?? 0) + (meta.step || 1)),
+                  Math.min(
+                    meta.max ?? 99,
+                    +((v ?? 0) + (meta.step || 1)).toFixed(2),
+                  ),
                 )
               }
-              className="btn-soft !w-12 !px-0 text-xl"
+              className="btn-soft btn-icon text-xl"
               aria-label="increase"
             >
               +
@@ -109,7 +115,7 @@ export function CheckinCard({ item, onAnswer, onSkip }) {
             step={meta.step || 1}
             value={value ?? meta.min}
             onChange={(e) => setValue(Number(e.target.value))}
-            className="w-full accent-teal"
+            className="w-full accent-[#13A89E]"
           />
         </div>
       )}
@@ -120,7 +126,7 @@ export function CheckinCard({ item, onAnswer, onSkip }) {
             <button
               key={i}
               onClick={() => onAnswer(meta.options[i])}
-              className="rounded-full border border-black/5 dark:border-white/10 bg-white dark:bg-white/5 px-4 py-2 text-sm font-semibold hover:border-teal/50"
+              className="pill !min-h-[42px] !px-4"
             >
               {title}
             </button>
@@ -130,7 +136,7 @@ export function CheckinCard({ item, onAnswer, onSkip }) {
 
       <div className="flex justify-between pt-1">
         <button
-          className="text-sm text-navy/50 dark:text-slate-400"
+          className="btn-ghost btn-sm text-navy/55 dark:text-slate-400"
           onClick={onSkip}
         >
           Not now

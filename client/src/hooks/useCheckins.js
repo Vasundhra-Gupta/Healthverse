@@ -37,6 +37,7 @@ export function useAnswerCheckin() {
       qc.invalidateQueries({ queryKey: ['checkins'] })
       qc.invalidateQueries({ queryKey: ['dashboard'] })
       qc.invalidateQueries({ queryKey: ['progress'] })
+      qc.invalidateQueries({ queryKey: ['notifications'] })
     },
   })
 }
@@ -45,6 +46,10 @@ export function useSkipCheckin() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (id) => checkinsApi.skip(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['checkins'] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['checkins'] })
+      qc.invalidateQueries({ queryKey: ['dashboard'] })
+      qc.invalidateQueries({ queryKey: ['notifications'] })
+    },
   })
 }

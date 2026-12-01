@@ -1,40 +1,64 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
-import { motion, AnimatePresence } from 'framer-motion'
+import { useLocation } from 'react-router-dom'
+import { AnimatePresence, motion } from 'framer-motion'
 import {
   User,
-  Activity,
-  Target,
-  Sparkles,
   Loader2,
   Save,
-  Trash2,
   LogOut,
   Sun,
   Moon,
   MessageCircle,
   Volume2,
   VolumeX,
-  Calendar,
-  BookOpen,
   RefreshCw,
   Wand2,
   ChevronDown,
-  ArrowLeft,
   AlertTriangle,
   Shield,
+  Bell,
+  BellOff,
+  Send,
+  Smartphone,
+  Sparkles,
+  Trash2,
 } from 'lucide-react'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useProfile, useUpdateProfile, logout } from '../hooks/useAuth.js'
 import { useVoicePreference } from '../hooks/useVoicePreference.js'
 import { useTheme } from '../hooks/useTheme.js'
 import { useClearChat } from '../hooks/useChat.js'
-import { useQuery, useMutation } from '@tanstack/react-query'
-import { insightsApi, demoApi, authApi } from '../api/resources.js'
+import {
+  useReminderSettings,
+  useSaveReminderSettings,
+} from '../hooks/useNotifications.js'
+import { insightsApi, demoApi, notificationsApi } from '../api/resources.js'
 import { Markdown } from '../components/Markdown.jsx'
 import { SpeakButton } from '../components/ui/VoiceButton.jsx'
 import { useToast } from '../components/ui/ToastProvider.jsx'
 import { friendlyError } from '../api/client.js'
 import { SkeletonCard } from '../components/ui/Skeleton.jsx'
+import { EmptyState } from '../components/ui/EmptyState.jsx'
+import { ConfirmDialog } from '../components/ui/Modal.jsx'
+import { Page } from '../components/ui/Page.jsx'
+import { PageHeader } from '../components/ui/PageHeader.jsx'
+import InstallButton from '../components/InstallButton.jsx'
+import {
+  TextField,
+  NumField,
+  SelectField,
+  Toggle,
+  PillGroup,
+} from '../components/ui/Field.jsx'
+import {
+  SLOT_META,
+  notificationSupport,
+  requestPermission,
+  showLocalNotification,
+  subscribePush,
+  unsubscribePush,
+} from '../lib/notifications.js'
+import { goalLabel, initials, tzOffset } from '../lib/format.js'
 
 const GOALS = [
   { value: 'lose_weight', label: 'Lose weight', emoji: '⚖️' },
@@ -54,6 +78,22 @@ const SEX = [
   { value: 'female', label: 'Female' },
   { value: 'other', label: 'Other' },
 ]
+const FIELDS = [
+  'name',
+  'goal_type',
+  'age',
+  'sex',
+  'height_cm',
+  'weight_kg',
+  'activity_level',
+  'allergies',
+  'conditions',
+  'preferences',
+  'goals',
+]
+
+const toForm = (p) =>
+  Object.fromEntries(FIELDS.map((k) => [k, p?.[k] == null ? '' : String(p[k])]))
 
 export default function Profile() {
   const { data: profile, isLoading, isError, error, refetch } = useProfile()
@@ -62,39 +102,43 @@ export default function Profile() {
   const { enabled: voiceOn, toggle: toggleVoice } = useVoicePreference()
   const toast = useToast()
   const clearChat = useClearChat()
-
+  const location = useLocation()
   const [form, setForm] = useState(null)
+  const [confirmChat, setConfirmChat] = useState(false)
+
   useEffect(() => {
-    if (profile && !form)
-      setForm({
-        name: profile.name || '',
-        goal_type: profile.goal_type || '',
-        age: profile.age ?? '',
-        sex: profile.sex || '',
-        height_cm: profile.height_cm ?? '',
-        weight_kg: profile.weight_kg ?? '',
-        activity_level: profile.activity_level || '',
-        allergies: profile.allergies || '',
-        conditions: profile.conditions || '',
-        preferences: profile.preferences || '',
-        goals: profile.goals || '',
-      })
+    if (profile) setForm(toForm(profile))
   }, [profile])
+
+  // Deep-link from the notification bell: /profile#reminders
+  useEffect(() => {
+    if (location.hash && form) {
+      setTimeout(
+        () =>
+          document
+            .querySelector(location.hash)
+            ?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+        150,
+      )
+    }
+  }, [location.hash, form])
 
   const dirty = useMemo(() => {
     if (!profile || !form) return false
-    return JSON.stringify(profile) !== JSON.stringify({ ...profile, ...form })
+    const base = toForm(profile)
+    return FIELDS.some((k) => base[k] !== form[k])
   }, [profile, form])
 
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }))
 
   const save = async () => {
     if (!form) return
+    const num = (v) => (v === '' ? null : Number(v))
     const payload = {
       ...form,
-      age: form.age === '' ? null : Number(form.age),
-      height_cm: form.height_cm === '' ? null : Number(form.height_cm),
-      weight_kg: form.weight_kg === '' ? null : Number(form.weight_kg),
+      age: num(form.age),
+      height_cm: num(form.height_cm),
+      weight_kg: num(form.weight_kg),
     }
     try {
       await update.mutateAsync(payload)
@@ -105,223 +149,147 @@ export default function Profile() {
   }
 
   const onClearChat = async () => {
-    if (!confirm('Clear chat history? This cannot be undone.')) return
     try {
       await clearChat.mutateAsync()
+      setConfirmChat(false)
       toast.success('Chat cleared.')
     } catch (e) {
       toast.error(friendlyError(e))
     }
   }
 
-  if (isLoading || !form) {
-    return (
-      <div className="max-w-2xl mx-auto p-4 md:p-6 space-y-3">
-        <SkeletonCard />
-        <SkeletonCard />
-        <SkeletonCard />
-      </div>
-    )
-  }
   if (isError) {
     return (
-      <div className="max-w-2xl mx-auto p-4 md:p-6">
-        <div className="card p-6 text-center">
-          <h2 className="font-bold">Couldn't load your profile</h2>
-          <p className="text-sm text-navy/60 dark:text-slate-400 mt-1">
-            {error?.message}
-          </p>
-          <button className="btn-primary mt-3" onClick={refetch}>
-            Try again
-          </button>
-        </div>
-      </div>
+      <Page>
+        <EmptyState
+          icon={User}
+          title="Couldn't load your profile"
+          message={error?.message || 'Check your connection and try again.'}
+          action={
+            <button className="btn-primary" onClick={() => refetch()}>
+              Try again
+            </button>
+          }
+        />
+      </Page>
+    )
+  }
+  if (isLoading || !form) {
+    return (
+      <Page>
+        <SkeletonCard />
+        <SkeletonCard />
+        <SkeletonCard />
+      </Page>
     )
   }
 
-  const bmi = profile?.bmi
-  const calorieTarget = profile?.calorie_target
-
   return (
-    <div className="max-w-2xl mx-auto p-4 md:p-6 space-y-4 pb-32">
-      <header className="flex items-center gap-3">
-        <Link to="/" className="btn-ghost !px-2 md:hidden" aria-label="Back">
-          <ArrowLeft className="w-5 h-5" />
-        </Link>
-        <div>
-          <h1 className="text-2xl md:text-3xl font-extrabold text-navy dark:text-white">
-            You
-          </h1>
-          <p className="text-sm text-navy/55 dark:text-slate-400 mt-0.5">
-            Your goals, your data, your coach.
-          </p>
-        </div>
-      </header>
+    <Page>
+      <PageHeader title="You" subtitle="Your goals, your data, your coach." />
 
       {/* Snapshot */}
-      <section className="card p-5">
-        <div className="flex items-center gap-3">
-          <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-teal to-teal-600 text-white grid place-items-center text-xl font-extrabold">
-            {(profile?.name || 'H').trim()[0].toUpperCase()}
+      <section className="card overflow-hidden">
+        <div className="hero-gradient p-5 flex items-center gap-4 text-white">
+          <div className="w-16 h-16 rounded-2xl bg-white/20 grid place-items-center text-2xl font-extrabold backdrop-blur">
+            {initials(profile?.name || profile?.email)}
           </div>
           <div className="flex-1 min-w-0">
-            <div className="font-extrabold text-navy dark:text-white truncate">
+            <div className="font-extrabold text-lg truncate">
               {profile?.name || 'You'}
             </div>
-            <div className="text-xs text-navy/55 dark:text-slate-400 truncate">
-              {profile?.email || ''}
+            <div className="text-xs text-white/80 truncate">
+              {profile?.email}
             </div>
           </div>
         </div>
-        <div className="grid grid-cols-3 gap-2 mt-4">
+        <div className="grid grid-cols-3 gap-2 p-4">
           <Stat
             label="BMI"
-            value={bmi != null ? Number(bmi).toFixed(1) : '—'}
+            value={profile?.bmi != null ? Number(profile.bmi).toFixed(1) : '—'}
+            hint={profile?.bmi_category}
           />
           <Stat
-            label="Calorie target"
-            value={calorieTarget != null ? Math.round(calorieTarget) : '—'}
+            label="Daily target"
+            value={
+              profile?.calorie_target != null
+                ? Math.round(profile.calorie_target)
+                : '—'
+            }
             suffix="kcal"
+            hint={profile?.calorie_target_is_estimate ? 'estimate' : null}
           />
-          <Stat
-            label="Goal"
-            value={profile?.goal_type?.replace(/_/g, ' ') || '—'}
-            small
-          />
+          <Stat label="Goal" value={goalLabel(profile?.goal_type)} small />
         </div>
       </section>
 
-      {/* Plan generator */}
       <PlanGenerator />
 
       {/* Profile editor */}
       <section className="card p-5 space-y-4">
-        <div className="flex items-center gap-2">
-          <User className="w-4 h-4 text-teal" />
-          <h2 className="font-bold text-navy dark:text-white">Edit profile</h2>
-        </div>
+        <h2 className="font-extrabold text-navy dark:text-white flex items-center gap-2">
+          <User className="w-4 h-4 text-teal" /> Edit profile
+        </h2>
 
-        <Field label="Name" value={form.name} onChange={set('name')} />
+        <TextField label="Name" value={form.name} onChange={set('name')} />
 
         <div>
-          <span className="text-xs font-semibold text-navy/70 dark:text-slate-300">
-            Goal
-          </span>
-          <div className="mt-1 grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {GOALS.map((g) => (
-              <button
-                key={g.value}
-                type="button"
-                onClick={() => set('goal_type')(g.value)}
-                className={`text-left rounded-xl px-3 py-2 text-sm border flex items-center gap-2 transition
-                  ${
-                    form.goal_type === g.value
-                      ? 'bg-teal text-white border-teal'
-                      : 'bg-white dark:bg-white/[.04] border-black/[.06] dark:border-white/[.08] hover:border-teal/40'
-                  }`}
-              >
-                <span>{g.emoji}</span>
-                <span className="font-semibold flex-1">{g.label}</span>
-              </button>
-            ))}
-          </div>
+          <div className="label">Goal</div>
+          <PillGroup options={GOALS} value={form.goal_type} onChange={set('goal_type')} />
         </div>
 
         <div className="grid grid-cols-2 gap-3">
-          <NumField
-            label="Age"
-            value={form.age}
-            onChange={set('age')}
-            unit="yrs"
-          />
-          <SelectField
-            label="Sex"
-            value={form.sex}
-            onChange={set('sex')}
-            options={SEX}
-          />
-          <NumField
-            label="Height"
-            value={form.height_cm}
-            onChange={set('height_cm')}
-            unit="cm"
-          />
-          <NumField
-            label="Weight"
-            value={form.weight_kg}
-            onChange={set('weight_kg')}
-            unit="kg"
-          />
+          <NumField label="Age" value={form.age} onChange={set('age')} unit="yrs" min={5} max={120} />
+          <SelectField label="Sex" value={form.sex} onChange={set('sex')} options={SEX} />
+          <NumField label="Height" value={form.height_cm} onChange={set('height_cm')} unit="cm" min={80} max={250} />
+          <NumField label="Weight" value={form.weight_kg} onChange={set('weight_kg')} unit="kg" min={20} max={300} />
         </div>
 
         <div>
-          <span className="text-xs font-semibold text-navy/70 dark:text-slate-300">
-            Activity
-          </span>
-          <div className="mt-1 flex flex-wrap gap-2">
-            {ACTIVITY.map((a) => (
-              <button
-                key={a.value}
-                type="button"
-                onClick={() => set('activity_level')(a.value)}
-                className={`chip border transition min-h-[32px] px-3
-                  ${
-                    form.activity_level === a.value
-                      ? 'bg-teal text-white border-teal'
-                      : 'bg-white dark:bg-white/[.04] border-black/[.08] dark:border-white/[.1] text-navy/70 dark:text-slate-300'
-                  }`}
-              >
-                {a.label}
-              </button>
-            ))}
-          </div>
+          <div className="label">Activity</div>
+          <PillGroup options={ACTIVITY} value={form.activity_level} onChange={set('activity_level')} />
         </div>
 
-        <Field
+        <TextField
           label="Allergies"
-          placeholder="peanuts, shellfish"
+          placeholder="peanuts, milk, gluten"
+          hint="Every meal you log is checked against these."
           value={form.allergies}
           onChange={set('allergies')}
         />
-        <Field
-          label="Conditions"
-          placeholder="high LDL, thyroid"
-          value={form.conditions}
-          onChange={set('conditions')}
-        />
-        <Field
-          label="Diet preferences"
-          placeholder="vegetarian, low-carb"
-          value={form.preferences}
-          onChange={set('preferences')}
-        />
-        <Field
-          label="Anything else?"
-          placeholder="training for a marathon"
-          value={form.goals}
-          onChange={set('goals')}
-        />
+        <TextField label="Conditions" placeholder="high LDL, thyroid" value={form.conditions} onChange={set('conditions')} />
+        <TextField label="Diet preferences" placeholder="vegetarian, low-carb" value={form.preferences} onChange={set('preferences')} />
+        <TextField label="Anything else?" placeholder="training for a marathon" value={form.goals} onChange={set('goals')} />
 
-        <button
-          onClick={save}
-          disabled={!dirty || update.isPending}
-          className="btn-primary w-full"
-        >
-          {update.isPending ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
-          ) : (
-            <Save className="w-4 h-4" />
+        <div className="flex gap-2">
+          {dirty && (
+            <button className="btn-ghost" onClick={() => setForm(toForm(profile))}>
+              Undo
+            </button>
           )}
-          {update.isPending ? 'Saving…' : dirty ? 'Save changes' : 'Saved'}
-        </button>
+          <button
+            onClick={save}
+            disabled={!dirty || update.isPending}
+            className="btn-primary flex-1"
+          >
+            {update.isPending ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Save className="w-4 h-4" />
+            )}
+            {update.isPending ? 'Saving…' : dirty ? 'Save changes' : 'Saved'}
+          </button>
+        </div>
       </section>
 
-      {/* Preferences */}
+      <RemindersCard />
+
+      {/* Settings */}
       <section className="card p-5 space-y-1">
-        <h2 className="font-bold text-navy dark:text-white mb-2 flex items-center gap-2">
+        <h2 className="font-extrabold text-navy dark:text-white mb-2 flex items-center gap-2">
           <Shield className="w-4 h-4 text-teal" /> Settings
         </h2>
-        <ToggleRow
+        <Row
           icon={
             voiceOn ? (
               <Volume2 className="w-5 h-5 text-teal" />
@@ -330,31 +298,35 @@ export default function Profile() {
             )
           }
           label="Voice"
-          hint={
-            voiceOn ? 'Microphone + listen buttons shown' : 'Hidden everywhere'
-          }
-          value={voiceOn}
-          onChange={toggleVoice}
-        />
-        <ToggleRow
+          hint={voiceOn ? 'Mic and listen buttons shown' : 'Hidden everywhere'}
+        >
+          <Toggle checked={voiceOn} onChange={toggleVoice} label="Voice" />
+        </Row>
+        <Row
           icon={
             theme === 'dark' ? (
               <Moon className="w-5 h-5 text-okay" />
             ) : (
-              <Sun className="w-5 h-5 text-navy/60" />
+              <Sun className="w-5 h-5 text-okay" />
             )
           }
           label="Dark mode"
           hint={theme === 'dark' ? 'On' : 'Off'}
-          value={theme === 'dark'}
-          onChange={toggleTheme}
-        />
-        <button
-          onClick={onClearChat}
-          disabled={clearChat.isPending}
-          className="w-full flex items-center gap-3 rounded-xl px-3 py-3 text-sm font-semibold text-navy/70 dark:text-slate-300 hover:bg-black/[.04] dark:hover:bg-white/[.05]"
         >
-          <MessageCircle className="w-5 h-5 text-navy/60 dark:text-slate-400" />
+          <Toggle checked={theme === 'dark'} onChange={toggleTheme} label="Dark mode" />
+        </Row>
+        <Row
+          icon={<Smartphone className="w-5 h-5 text-teal" />}
+          label="Install the app"
+          hint="Opens full-screen, works offline, enables reminders on iPhone"
+        >
+          <InstallButton className="btn-soft btn-sm" label="Install" />
+        </Row>
+        <button
+          onClick={() => setConfirmChat(true)}
+          className="w-full flex items-center gap-3 rounded-xl px-3 py-3 text-sm font-bold text-navy/75 dark:text-slate-300 hover:bg-black/[.04] dark:hover:bg-white/[.05]"
+        >
+          <MessageCircle className="w-5 h-5 text-navy/55 dark:text-slate-400" />
           <div className="text-left flex-1">
             <div>Clear chat history</div>
             <div className="text-xs font-normal text-navy/50 dark:text-slate-500">
@@ -364,158 +336,318 @@ export default function Profile() {
         </button>
         <button
           onClick={logout}
-          className="w-full flex items-center gap-3 rounded-xl px-3 py-3 text-sm font-semibold text-danger hover:bg-danger/5"
+          className="w-full flex items-center gap-3 rounded-xl px-3 py-3 text-sm font-bold text-danger hover:bg-danger/5"
         >
           <LogOut className="w-5 h-5" />
           <span>Log out</span>
         </button>
       </section>
 
-      {/* Demo mode */}
-      <DemoSection
-        onRefresh={() => {
-          refetch()
-        }}
-      />
+      <DemoSection />
 
-      {/* Footer disclaimer */}
       <p className="text-[11px] text-center text-navy/50 dark:text-slate-500 px-3 py-2">
         HealthVerse is an educational tool. It does not diagnose conditions,
         prescribe treatment, or replace a doctor. Always consult a qualified
         healthcare professional about medical decisions.
       </p>
-    </div>
+
+      <ConfirmDialog
+        open={confirmChat}
+        onClose={() => setConfirmChat(false)}
+        onConfirm={onClearChat}
+        busy={clearChat.isPending}
+        danger
+        icon={Trash2}
+        title="Clear chat history?"
+        message="All past coach messages will be deleted. This can't be undone."
+        confirmLabel="Clear"
+      />
+    </Page>
   )
 }
 
 /* ─────────────── bits ─────────────── */
 
-function Stat({ label, value, suffix, small }) {
+function Stat({ label, value, suffix, small, hint }) {
   return (
-    <div className="rounded-xl bg-black/[.03] dark:bg-white/[.04] p-2.5 text-center">
+    <div className="tile p-3 text-center">
       <div className="text-[10px] font-bold uppercase tracking-wider text-navy/50 dark:text-slate-400">
         {label}
       </div>
       <div
-        className={`${small ? 'text-sm' : 'text-lg'} font-extrabold text-navy dark:text-white mt-0.5 capitalize truncate`}
+        className={`${small ? 'text-sm' : 'text-lg'} font-extrabold text-navy dark:text-white mt-0.5 truncate`}
       >
         {value}
-        <span className="text-[11px] text-navy/50 ml-0.5">{suffix}</span>
+        {suffix && (
+          <span className="text-[11px] text-navy/50 dark:text-slate-400 ml-0.5">
+            {suffix}
+          </span>
+        )}
       </div>
+      {hint && (
+        <div className="text-[10px] text-navy/45 dark:text-slate-500 capitalize">
+          {hint}
+        </div>
+      )}
     </div>
   )
 }
 
-function Field({ label, value, onChange, placeholder }) {
+function Row({ icon, label, hint, children }) {
   return (
-    <label className="block">
-      <span className="text-xs font-semibold text-navy/70 dark:text-slate-300">
-        {label}
-      </span>
-      <input
-        value={value ?? ''}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        className="mt-1 w-full rounded-xl border border-black/[.06] dark:border-white/[.08] bg-white dark:bg-white/[.04] px-3 min-h-[44px] text-sm outline-none focus:ring-2 focus:ring-teal/40"
-      />
-    </label>
-  )
-}
-function NumField({ label, value, onChange, unit }) {
-  return (
-    <label className="block">
-      <span className="text-xs font-semibold text-navy/70 dark:text-slate-300">
-        {label}
-      </span>
-      <div className="mt-1 flex items-center gap-1 rounded-xl border border-black/[.06] dark:border-white/[.08] bg-white dark:bg-white/[.04] px-3 min-h-[44px] focus-within:ring-2 focus-within:ring-teal/40">
-        <input
-          type="number"
-          inputMode="numeric"
-          value={value ?? ''}
-          onChange={(e) => onChange(e.target.value)}
-          className="flex-1 bg-transparent outline-none text-sm py-2 w-full"
-        />
-        <span className="text-xs text-navy/50">{unit}</span>
+    <div className="flex items-center gap-3 rounded-xl px-3 py-3">
+      {icon}
+      <div className="text-left flex-1 min-w-0">
+        <div className="text-sm font-bold text-navy dark:text-white">{label}</div>
+        {hint && <div className="text-xs text-navy/50 dark:text-slate-500">{hint}</div>}
       </div>
-    </label>
-  )
-}
-function SelectField({ label, value, onChange, options }) {
-  return (
-    <label className="block">
-      <span className="text-xs font-semibold text-navy/70 dark:text-slate-300">
-        {label}
-      </span>
-      <select
-        value={value ?? ''}
-        onChange={(e) => onChange(e.target.value)}
-        className="mt-1 w-full rounded-xl border border-black/[.06] dark:border-white/[.08] bg-white dark:bg-white/[.04] px-3 min-h-[44px] text-sm outline-none focus:ring-2 focus:ring-teal/40"
-      >
-        <option value="">—</option>
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
-    </label>
+      {children}
+    </div>
   )
 }
 
-function ToggleRow({ icon, label, hint, value, onChange }) {
+/* ─────────────── Reminders & notifications ─────────────── */
+
+function RemindersCard() {
+  const toast = useToast()
+  const { data: settings, isLoading } = useReminderSettings()
+  const saveSettings = useSaveReminderSettings()
+  const [support, setSupport] = useState(notificationSupport)
+  const [busy, setBusy] = useState(false)
+  const [slots, setSlots] = useState([])
+
+  useEffect(() => {
+    if (settings?.slots) setSlots(settings.slots)
+  }, [settings?.slots])
+
+  const persist = async (patch) => {
+    const body = {
+      enabled: settings?.enabled ?? false,
+      slots,
+      tz_offset_minutes: tzOffset(),
+      ...patch,
+    }
+    await saveSettings.mutateAsync(body)
+  }
+
+  const turnOn = async () => {
+    setBusy(true)
+    try {
+      await requestPermission()
+      let pushed = false
+      try {
+        pushed = await subscribePush()
+      } catch {
+        pushed = false
+      }
+      await persist({ enabled: true })
+      setSupport(notificationSupport())
+      toast.success(
+        pushed
+          ? 'Reminders on — they’ll arrive even when HealthVerse is closed.'
+          : 'Reminders on — they’ll show while HealthVerse is open.',
+      )
+    } catch (e) {
+      toast.error(e?.message || friendlyError(e))
+      setSupport(notificationSupport())
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const turnOff = async () => {
+    setBusy(true)
+    try {
+      await unsubscribePush().catch(() => {})
+      await persist({ enabled: false })
+      toast.info('Reminders turned off.')
+    } catch (e) {
+      toast.error(friendlyError(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const sendTest = async () => {
+    try {
+      if (settings?.push_configured && settings?.devices > 0) {
+        await notificationsApi.test()
+      } else {
+        await showLocalNotification({
+          title: 'HealthVerse 🎉',
+          body: 'Notifications are working on this device.',
+          url: '/',
+          tag: 'healthverse-test',
+        })
+      }
+      toast.success('Test notification sent.')
+    } catch (e) {
+      toast.error(friendlyError(e))
+    }
+  }
+
+  const updateSlot = (i, patch) =>
+    setSlots((s) => s.map((x, j) => (j === i ? { ...x, ...patch } : x)))
+
+  const slotsDirty =
+    JSON.stringify(slots) !== JSON.stringify(settings?.slots || [])
+  const enabled = !!settings?.enabled
+  const blocked = support.permission === 'denied'
+
   return (
-    <button
-      onClick={onChange}
-      className="w-full flex items-center gap-3 rounded-xl px-3 py-3 hover:bg-black/[.04] dark:hover:bg-white/[.05]"
-    >
-      {icon}
-      <div className="text-left flex-1">
-        <div className="text-sm font-semibold text-navy dark:text-white">
-          {label}
+    <section id="reminders" className="card p-5 space-y-4 scroll-mt-24">
+      <div className="flex items-start gap-3">
+        <div
+          className={`w-10 h-10 rounded-2xl grid place-items-center shrink-0 ${enabled ? 'bg-teal text-white' : 'bg-teal/10 text-teal'}`}
+        >
+          {enabled ? <Bell className="w-5 h-5" /> : <BellOff className="w-5 h-5" />}
         </div>
-        {hint && (
-          <div className="text-xs text-navy/50 dark:text-slate-500">{hint}</div>
+        <div className="flex-1">
+          <h2 className="font-extrabold text-navy dark:text-white">
+            Reminders & notifications
+          </h2>
+          <p className="text-xs text-navy/55 dark:text-slate-400 mt-0.5">
+            Gentle nudges to log meals and check in. Skipped automatically if
+            you've already logged that meal.
+          </p>
+        </div>
+        {!isLoading && (
+          <Toggle
+            checked={enabled}
+            disabled={busy || (!enabled && (!support.supported || blocked))}
+            onChange={(v) => (v ? turnOn() : turnOff())}
+            label="Reminders"
+          />
         )}
       </div>
-      <span
-        className={`w-11 h-6 rounded-full transition relative ${value ? 'bg-teal' : 'bg-black/[.12] dark:bg-white/[.16]'}`}
-      >
-        <motion.span
-          layout
-          transition={{ type: 'spring', stiffness: 500, damping: 30 }}
-          className="absolute top-0.5 w-5 h-5 rounded-full bg-white shadow"
-          style={{ left: value ? 'calc(100% - 1.375rem)' : '0.125rem' }}
-        />
-      </span>
-    </button>
+
+      {support.needsInstall && (
+        <div className="rounded-xl bg-okay/10 text-[#9a5b00] dark:text-okay text-xs p-3 flex gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          On iPhone/iPad, install HealthVerse to your Home Screen first
+          (Share → Add to Home Screen), then turn reminders on from the app.
+        </div>
+      )}
+      {!support.needsInstall && !support.supported && (
+        <p className="text-xs text-navy/55 dark:text-slate-400">
+          This browser doesn't support notifications.
+        </p>
+      )}
+      {blocked && (
+        <div className="rounded-xl bg-danger/[.06] text-danger text-xs p-3">
+          Notifications are blocked for this site. Allow them in your browser's
+          site settings, then try again.
+        </div>
+      )}
+
+      {isLoading ? (
+        <div className="space-y-2">
+          <div className="skeleton h-11" />
+          <div className="skeleton h-11" />
+        </div>
+      ) : (
+        <div className={`space-y-1 ${enabled ? '' : 'opacity-60'}`}>
+          {slots.map((slot, i) => {
+            const meta = SLOT_META[slot.kind] || {}
+            return (
+              <div
+                key={`${slot.kind}-${i}`}
+                className="flex items-center gap-3 rounded-xl px-2 py-1.5 hover:bg-black/[.02] dark:hover:bg-white/[.03]"
+              >
+                <span className="text-lg w-7 text-center">{meta.emoji}</span>
+                <span className="flex-1 text-sm font-bold text-navy dark:text-white">
+                  {meta.label || slot.kind}
+                </span>
+                <input
+                  type="time"
+                  value={slot.time}
+                  onChange={(e) => updateSlot(i, { time: e.target.value })}
+                  className="input !w-auto !min-h-[38px] !py-1 text-sm tabular-nums"
+                  aria-label={`${meta.label} time`}
+                />
+                <Toggle
+                  checked={slot.enabled}
+                  onChange={(v) => updateSlot(i, { enabled: v })}
+                  label={`${meta.label} reminder`}
+                />
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      <div className="flex flex-wrap gap-2">
+        {slotsDirty && (
+          <button
+            className="btn-primary btn-sm"
+            disabled={saveSettings.isPending}
+            onClick={async () => {
+              try {
+                await persist({})
+                toast.success('Reminder times saved.')
+              } catch (e) {
+                toast.error(friendlyError(e))
+              }
+            }}
+          >
+            {saveSettings.isPending ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Save className="w-3.5 h-3.5" />
+            )}
+            Save times
+          </button>
+        )}
+        {enabled && support.permission === 'granted' && (
+          <button className="btn-soft btn-sm" onClick={sendTest}>
+            <Send className="w-3.5 h-3.5" /> Send a test
+          </button>
+        )}
+      </div>
+
+      {enabled && settings && (
+        <p className="text-[11px] text-navy/45 dark:text-slate-500">
+          {settings.push_configured
+            ? `Push is on for ${settings.devices} device${settings.devices === 1 ? '' : 's'} — reminders arrive even when the app is closed.`
+            : 'Reminders show while HealthVerse is open (the server has no push keys set).'}
+        </p>
+      )}
+    </section>
   )
 }
 
 /* ─────────────── Plan generator ─────────────── */
 
 function PlanGenerator() {
-  const toast = useToast()
   const [open, setOpen] = useState(false)
   const plan = useQuery({
     queryKey: ['insights', 'plan'],
     queryFn: insightsApi.plan,
     enabled: open,
-    staleTime: 5 * 60_000,
-    retry: 1,
+    staleTime: 30 * 60_000,
+    retry: 0,
   })
 
   return (
     <section className="card p-5">
       <button
         onClick={() => setOpen((v) => !v)}
-        className="w-full flex items-center gap-2"
+        className="w-full flex items-center gap-3"
+        aria-expanded={open}
       >
-        <Wand2 className="w-4 h-4 text-teal" />
-        <h2 className="font-bold text-navy dark:text-white flex-1 text-left">
-          7-day plan
-        </h2>
+        <span className="w-10 h-10 rounded-2xl bg-sun/20 text-[#b97a00] grid place-items-center">
+          <Wand2 className="w-5 h-5" />
+        </span>
+        <span className="flex-1 text-left">
+          <span className="block font-extrabold text-navy dark:text-white">
+            Your 7-day meal plan
+          </span>
+          <span className="block text-xs text-navy/55 dark:text-slate-400">
+            Built from your goal, allergies and calorie target
+          </span>
+        </span>
         <ChevronDown
-          className={`w-4 h-4 text-navy/40 transition ${open ? 'rotate-180' : ''}`}
+          className={`w-5 h-5 text-navy/40 transition ${open ? 'rotate-180' : ''}`}
         />
       </button>
 
@@ -527,8 +659,8 @@ function PlanGenerator() {
             exit={{ height: 0, opacity: 0 }}
             className="overflow-hidden"
           >
-            <div className="pt-3">
-              {plan.isLoading && (
+            <div className="pt-4">
+              {plan.isFetching && !plan.data && (
                 <div className="flex items-center gap-2 text-sm text-navy/60 dark:text-slate-400">
                   <Loader2 className="w-4 h-4 animate-spin" /> Building your
                   personalised week…
@@ -536,20 +668,28 @@ function PlanGenerator() {
               )}
               {plan.isError && (
                 <div className="flex items-start gap-2 text-sm text-danger">
-                  <AlertTriangle className="w-4 h-4 mt-0.5" />
-                  <span>{friendlyError(plan.error)}</span>
+                  <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+                  <span className="flex-1">{friendlyError(plan.error)}</span>
                   <button
                     onClick={() => plan.refetch()}
-                    className="ml-auto text-xs font-semibold underline"
+                    className="text-xs font-bold underline"
                   >
                     Retry
                   </button>
                 </div>
               )}
               {plan.data?.plan && (
-                <div className="rounded-xl bg-black/[.02] dark:bg-white/[.03] p-3">
-                  <div className="flex justify-end">
+                <div className="tile p-4">
+                  <div className="flex justify-end -mt-2 -mr-2">
                     <SpeakButton text={plan.data.plan} />
+                    <button
+                      onClick={() => plan.refetch()}
+                      className="btn-ghost btn-icon !w-9 !h-9"
+                      aria-label="New plan"
+                      disabled={plan.isFetching}
+                    >
+                      <RefreshCw className={`w-4 h-4 ${plan.isFetching ? 'animate-spin' : ''}`} />
+                    </button>
                   </div>
                   <Markdown>{plan.data.plan}</Markdown>
                 </div>
@@ -564,63 +704,46 @@ function PlanGenerator() {
 
 /* ─────────────── Demo mode ─────────────── */
 
-function DemoSection({ onRefresh }) {
+function DemoSection() {
   const toast = useToast()
-  const qc = useQueryClientSafe()
-
-  const [checkError, setCheckError] = useState(null)
-
-  // Probe with a harmless call to know if demo is enabled
-  const probe = useQuery({
-    queryKey: ['demo', 'probe'],
-    queryFn: async () => {
-      try {
-        // We use authApi.profile just to confirm reachability;
-        // actual demo detection happens on first seed/reset 404.
-        return { ok: true }
-      } catch {
-        return { ok: false }
-      }
-    },
-    staleTime: 5 * 60_000,
+  const qc = useQueryClient()
+  const [confirmReset, setConfirmReset] = useState(false)
+  const status = useQuery({
+    queryKey: ['demo', 'status'],
+    queryFn: demoApi.status,
+    staleTime: Infinity,
+    retry: 0,
   })
 
   const seed = useMutation({
     mutationFn: demoApi.seed,
     onSuccess: () => {
       toast.success('Demo data loaded. Enjoy the tour!')
-      qc?.invalidateQueries()
-      onRefresh?.()
+      qc.invalidateQueries()
     },
-    onError: (e) => {
-      if (e?.status === 404) setCheckError('not-available')
-      else toast.error(friendlyError(e))
-    },
+    onError: (e) => toast.error(friendlyError(e)),
   })
   const reset = useMutation({
     mutationFn: demoApi.reset,
     onSuccess: () => {
-      toast.success('Demo data cleared.')
-      qc?.invalidateQueries()
-      onRefresh?.()
+      setConfirmReset(false)
+      toast.success('Meals, logs and reports cleared.')
+      qc.invalidateQueries()
     },
-    onError: (e) => {
-      if (e?.status === 404) setCheckError('not-available')
-      else toast.error(friendlyError(e))
-    },
+    onError: (e) => toast.error(friendlyError(e)),
   })
 
-  if (checkError === 'not-available') return null
+  if (!status.data?.enabled) return null
 
   return (
-    <section className="card p-5 border border-teal/20 bg-teal/[.03]">
-      <div className="flex items-center gap-2 mb-2">
+    <section className="card p-5 border !border-teal/20">
+      <div className="flex items-center gap-2 mb-1">
         <Sparkles className="w-4 h-4 text-teal" />
-        <h2 className="font-bold text-navy dark:text-white">Demo mode</h2>
+        <h2 className="font-extrabold text-navy dark:text-white">Demo mode</h2>
       </div>
       <p className="text-xs text-navy/60 dark:text-slate-400 mb-3">
-        Load 6 weeks of sample data to explore Home, Progress and Impact at
-        their best. Reset removes the demo data only.
+        Load 6 weeks of sample meals, logs and lab reports to explore Home,
+        Progress and Impact at their best. Only works on a fresh account.
       </p>
       <div className="flex gap-2">
         <button
@@ -636,29 +759,24 @@ function DemoSection({ onRefresh }) {
           Load demo data
         </button>
         <button
-          onClick={() => reset.mutate()}
+          onClick={() => setConfirmReset(true)}
           disabled={seed.isPending || reset.isPending}
-          className="btn-ghost flex-1"
+          className="btn-outline flex-1"
         >
-          {reset.isPending ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
-          ) : (
-            <RefreshCw className="w-4 h-4" />
-          )}
-          Reset data
+          <RefreshCw className="w-4 h-4" /> Reset data
         </button>
       </div>
+      <ConfirmDialog
+        open={confirmReset}
+        onClose={() => setConfirmReset(false)}
+        onConfirm={() => reset.mutate()}
+        busy={reset.isPending}
+        danger
+        icon={Trash2}
+        title="Clear all your health data?"
+        message="This deletes ALL meals, daily logs, check-ins and lab reports on this account (demo and real). Your profile and chat stay."
+        confirmLabel="Clear data"
+      />
     </section>
   )
-}
-
-// safe hook: useQueryClient might be missing in weird test contexts
-function useQueryClientSafe() {
-  try {
-    // eslint-disable-next-line react-hooks/rules-of-hooks
-    const { useQueryClient } = require('@tanstack/react-query')
-    return useQueryClient()
-  } catch {
-    return null
-  }
 }

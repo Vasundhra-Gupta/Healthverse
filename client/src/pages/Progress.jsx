@@ -28,7 +28,10 @@ import { Heatmap } from '../components/Heatmap.jsx'
 import { BadgeGrid } from '../components/BadgeGrid.jsx'
 import { SkeletonCard } from '../components/ui/Skeleton.jsx'
 import { EmptyState } from '../components/ui/EmptyState.jsx'
-import { fmt } from '../lib/format.js'
+import { fmt, shortDate } from '../lib/format.js'
+import { scoreColor } from '../lib/colors.js'
+import { Page } from '../components/ui/Page.jsx'
+import { PageHeader } from '../components/ui/PageHeader.jsx'
 
 const COMPONENT_META = [
   { key: 'nutrition', label: 'Nutrition', color: '#12A150' },
@@ -61,7 +64,7 @@ export default function Progress() {
           title="Couldn't load progress"
           message={summary.error?.message || 'Try again in a moment.'}
           action={
-            <button className="btn-primary" onClick={summary.refetch}>
+            <button className="btn-primary" onClick={() => summary.refetch()}>
               Try again
             </button>
           }
@@ -78,20 +81,11 @@ export default function Progress() {
   const badges = s.badges || []
 
   return (
-    <div className="max-w-3xl mx-auto p-4 md:p-6 space-y-4 pb-24 md:pb-8">
-      <header className="flex items-center gap-3">
-        <Link to="/" className="btn-ghost !px-2 md:hidden" aria-label="Back">
-          <ArrowLeft className="w-5 h-5" />
-        </Link>
-        <div>
-          <h1 className="text-2xl md:text-3xl font-extrabold text-navy dark:text-white">
-            Progress
-          </h1>
-          <p className="text-sm text-navy/55 dark:text-slate-400 mt-0.5">
-            Your week in nutrition, consistency, wellbeing and engagement.
-          </p>
-        </div>
-      </header>
+    <Page width="lg">
+      <PageHeader
+        title="Progress"
+        subtitle="Your week in nutrition, consistency, wellbeing and engagement."
+      />
 
       {/* Hero: big ring + delta + streak */}
       <section className="card p-5 flex flex-col sm:flex-row items-center gap-6">
@@ -156,9 +150,9 @@ export default function Progress() {
             <h2 className="font-bold text-navy dark:text-white">
               Why this score
             </h2>
-            {week.confidence && (
-              <span className="text-[11px] text-navy/50 dark:text-slate-400">
-                Confidence: {week.confidence}
+            {week.confidence != null && (
+              <span className="text-[11px] font-semibold text-navy/50 dark:text-slate-400">
+                Based on {Math.round(week.confidence * 100)}% of the score's parts
               </span>
             )}
           </div>
@@ -172,11 +166,7 @@ export default function Progress() {
                   <div className="flex items-center justify-between text-sm mb-1">
                     <span className="font-semibold text-navy dark:text-white">
                       {label}
-                      {!available && (
-                        <span className="text-xs font-normal text-navy/50 dark:text-slate-500 ml-1">
-                          · log sleep to include
-                        </span>
-                      )}
+
                     </span>
                     <span
                       className="text-xs font-bold"
@@ -244,15 +234,17 @@ export default function Progress() {
           <Heatmap days={calendar.data || []} />
         )}
         <div className="mt-3 flex items-center gap-2 text-[11px] text-navy/55 dark:text-slate-400">
-          <span>Less</span>
-          {[20, 40, 60, 80, 95].map((s) => (
+          <span>Lower score</span>
+          {[30, 50, 70, 90].map((s) => (
             <span
               key={s}
               className="w-3 h-3 rounded-[3px]"
               style={{ background: colorForScore(s) }}
             />
           ))}
-          <span>More</span>
+          <span>Higher</span>
+          <span className="w-3 h-3 rounded-[3px] bg-black/[.06] dark:bg-white/[.07] ml-3" />
+          <span>No activity</span>
         </div>
       </section>
 
@@ -270,7 +262,7 @@ export default function Progress() {
           <BadgeGrid badges={badges} />
         )}
       </section>
-    </div>
+    </Page>
   )
 }
 
@@ -313,7 +305,7 @@ function HistoryChart({ data }) {
           <XAxis
             dataKey="week"
             tick={{ fontSize: 10 }}
-            tickFormatter={(v) => v?.slice(5)}
+            tickFormatter={shortDate}
             tickLine={false}
             axisLine={false}
           />
@@ -347,9 +339,5 @@ function HistoryChart({ data }) {
 }
 
 function colorForScore(score) {
-  if (score == null) return 'rgba(0,0,0,.06)'
-  if (score >= 85) return '#12A150'
-  if (score >= 70) return '#7BC043'
-  if (score >= 55) return '#F5A524'
-  return '#EF6A4C'
+  return scoreColor(score)
 }

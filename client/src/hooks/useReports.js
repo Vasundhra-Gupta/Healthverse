@@ -6,27 +6,36 @@ export function useDocuments() {
 }
 export function useDocument(id) {
   return useQuery({
-    queryKey: ['document', id],
+    queryKey: ['document', String(id)],
     queryFn: () => documentsApi.get(id),
     enabled: !!id,
   })
 }
-export function useUploadDocument() {
+
+function useInvalidateAfterReport() {
   const qc = useQueryClient()
+  return () => {
+    for (const key of ['documents', 'impact', 'dashboard', 'progress'])
+      qc.invalidateQueries({ queryKey: [key] })
+  }
+}
+
+export function useUploadDocument() {
+  const invalidate = useInvalidateAfterReport()
   return useMutation({
     mutationFn: ({ file, report_date }) =>
       documentsApi.upload(file, report_date),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['documents'] })
-      qc.invalidateQueries({ queryKey: ['impact'] })
-      qc.invalidateQueries({ queryKey: ['dashboard'] })
-    },
+    onSuccess: invalidate,
   })
 }
 export function useDeleteDocument() {
   const qc = useQueryClient()
+  const invalidate = useInvalidateAfterReport()
   return useMutation({
     mutationFn: (id) => documentsApi.del(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['documents'] }),
+    onSuccess: (_d, id) => {
+      qc.removeQueries({ queryKey: ['document', String(id)] })
+      invalidate()
+    },
   })
 }

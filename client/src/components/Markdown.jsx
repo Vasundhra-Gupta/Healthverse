@@ -2,6 +2,10 @@
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { SpeakButton } from './ui/VoiceButton.jsx'
+import { plainText } from '../lib/text.js'
+
+export { plainText }
+
 
 export function Markdown({ children, speakable = false }) {
   if (!children) return null
@@ -9,7 +13,7 @@ export function Markdown({ children, speakable = false }) {
     <div className="prose-healthverse relative">
       {speakable && (
         <div className="absolute -top-1 right-0">
-          <SpeakButton text={typeof children === 'string' ? children : ''} />
+          <SpeakButton text={typeof children === 'string' ? plainText(children) : ''} />
         </div>
       )}
       <ReactMarkdown
@@ -39,6 +43,30 @@ export function Markdown({ children, speakable = false }) {
               className="text-teal underline"
               target="_blank"
               rel="noreferrer"
+              {...p}
+            />
+          ),
+          table: (p) => (
+            <div className="overflow-x-auto my-2">
+              <table className="text-xs w-full border-collapse" {...p} />
+            </div>
+          ),
+          th: (p) => (
+            <th
+              className="text-left font-bold border-b border-black/10 dark:border-white/10 py-1 pr-2"
+              {...p}
+            />
+          ),
+          td: (p) => (
+            <td
+              className="border-b border-black/[.05] dark:border-white/[.06] py-1 pr-2 align-top"
+              {...p}
+            />
+          ),
+          hr: () => <hr className="my-3 border-black/10 dark:border-white/10" />,
+          blockquote: (p) => (
+            <blockquote
+              className="border-l-4 border-teal/40 pl-3 my-2 text-sm text-navy/70 dark:text-slate-300"
               {...p}
             />
           ),
